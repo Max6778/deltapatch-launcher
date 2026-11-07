@@ -1,0 +1,4 @@
+*.apk
+*.jks
+build/
+dec/
