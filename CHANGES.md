@@ -1,3 +1,21 @@
+## Launcher reliability
+- Restore now locks the launcher while backing up saves and removing patched files, and reports backup or restore errors.
+- Long-running patch, install, import, and fit-check operations disable other launcher controls to avoid overlapping file changes.
+- Removing an imported game file reruns fit checks so the displayed compatibility status stays current.
+
+## GameBanana browsing and mod pack organization
+- Browser cards now show GameBanana preview images; opening a card shows a screenshot gallery, description, install choices, and a direct page link.
+- Added full-size preview viewing and enabled direct `.xdelta` downloads as well as `.zip` files.
+- Installed mod folders use the mod title. Single patches go directly in that folder; multi-patch downloads use the title folder with a `Chapter N` subfolder per patch. GameBanana downloads pass the submission title through so filenames do not become the mod folder name.
+- Updated browser colors, spacing, and cards to follow Kristal Launcher's cleaner layout.
+
+## Built-in pad input, startup screen, and launcher layout
+- The launcher pad now dispatches keys through `RunnerActivity`, which is how the native GameMaker runner receives keyboard input.
+- `PLAY` passes the patched chapter name to the overlay hook; previously the hook required this extra and silently omitted the pad.
+- A short loading card covers the native runner's initial black frames for patched chapters.
+- The launcher screen now uses a dark palette, spaced mod cards, and clearer status text.
+- Chapter 3 Android's `scr_controls_default` confirms the input codes are Z=90, X=88, C=67, matching the pad's built-in keys.
+
 # Changes in this version
 
 ## Random crash "DoAdd :1: undefined value" (pop-up, "not responding", SIGSEGV)

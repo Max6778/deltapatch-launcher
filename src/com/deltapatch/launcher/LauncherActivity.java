@@ -41,6 +41,7 @@ public class LauncherActivity extends Activity {
     private TextView status, crashNote, bundleNote;
     private ProgressBar bar;
     private Button play, original;
+    private View mainContent;
     private volatile boolean busy;
     private int pendingChapter = 3;
     private Mod pendingMod;
@@ -55,18 +56,25 @@ public class LauncherActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(p, p, p, p);
+        root.setBackgroundColor(0xFF10131B);
 
         TextView title = new TextView(this);
         title.setText("DELTARUNE mods");
-        title.setTextSize(22);
+        title.setTextSize(26);
+        title.setTextColor(0xFFF4F6FF);
+        title.setPadding(0, dp(4), 0, dp(8));
         root.addView(title);
 
         bundleNote = new TextView(this);
         bundleNote.setTextSize(12);
+        bundleNote.setTextColor(0xFFB8C3D8);
+        bundleNote.setPadding(dp(12), dp(10), dp(12), dp(10));
+        bundleNote.setBackground(roundRect(0xFF1D2432, dp(12)));
         root.addView(bundleNote);
 
         crashNote = new TextView(this);
-        crashNote.setTextColor(0xFFFF8080);
+        crashNote.setTextColor(0xFFFFA7A7);
+        crashNote.setBackground(roundRect(0xFF382126, dp(12)));
         crashNote.setPadding(0, dp(6), 0, dp(6));
         crashNote.setOnClickListener(v -> showLogs());
         root.addView(crashNote);
@@ -74,6 +82,7 @@ public class LauncherActivity extends Activity {
         TextView mh = new TextView(this);
         mh.setText("Mods (tick the ones to play, tap a name for details)");
         mh.setTextSize(15);
+        mh.setTextColor(0xFFF4F6FF);
         mh.setPadding(0, dp(8), 0, dp(2));
         root.addView(mh);
 
@@ -96,6 +105,7 @@ public class LauncherActivity extends Activity {
 
         status = new TextView(this);
         status.setText("Ready.");
+        status.setTextColor(0xFFB8C3D8);
         root.addView(status);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
@@ -109,6 +119,7 @@ public class LauncherActivity extends Activity {
         bottom.addView(original, new LinearLayout.LayoutParams(0, dp(64), 1f));
         root.addView(bottom);
 
+        mainContent = root;
         setContentView(root);
     }
 
@@ -150,14 +161,19 @@ public class LauncherActivity extends Activity {
         List<Mod> mods = Mod.list(this);
         if (mods.isEmpty()) {
             TextView t = new TextView(this);
-            t.setText("No mods yet. Tap Add mod and pick a mod zip or an .xdelta file, or use Browse GameBanana.");
-            t.setPadding(0, dp(8), 0, 0);
+            t.setText("No mods yet. Add a mod zip or .xdelta file, or browse GameBanana.");
+            t.setTextColor(0xFFB8C3D8);
+            t.setPadding(dp(14), dp(18), dp(14), dp(18));
+            t.setBackground(roundRect(0xFF1D2432, dp(12)));
             modList.addView(t);
         }
         for (final Mod m : mods) {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(4), 0, dp(4));
+            row.setPadding(dp(8), dp(7), dp(6), dp(7));
+            row.setBackground(roundRect(0xFF1D2432, dp(12)));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.bottomMargin = dp(7);
             if (m.icon().isFile()) {
                 try {
                     BitmapFactory.Options o = new BitmapFactory.Options();
@@ -175,23 +191,26 @@ public class LauncherActivity extends Activity {
             mid.setOrientation(LinearLayout.VERTICAL);
             CheckBox cb = new CheckBox(this);
             cb.setText(m.name);
+            cb.setTextColor(0xFFF4F6FF);
             cb.setChecked(m.enabled);
             cb.setOnCheckedChangeListener((v, on) -> m.setEnabled(this, on));
             mid.addView(cb);
             TextView info = new TextView(this);
             info.setTextSize(11);
+            info.setTextColor(0xFFB8C3D8);
             info.setText(infoLine(m));
             info.setPadding(dp(32), 0, 0, 0);
             info.setOnClickListener(v -> details(m));
             mid.addView(info);
             row.addView(mid, weight());
             row.addView(btn("i", v -> details(m)));
-            modList.addView(row);
+            modList.addView(row, rowParams);
         }
     }
 
     private String infoLine(Mod m) {
         StringBuilder sb = new StringBuilder(m.chapter == 0 ? "menu" : "chapter " + m.chapter);
+        if (!m.group.isEmpty()) sb.insert(0, "Pack: " + m.group + "  ·  ");
         if (!m.version.isEmpty()) sb.append("  \u00b7  v").append(m.version);
         if (!m.author.isEmpty()) sb.append("  \u00b7  by ").append(m.author);
         int n = m.oggs().size();
@@ -219,6 +238,7 @@ public class LauncherActivity extends Activity {
             sb.append('\n').append(d);
         }
         TextView t = new TextView(this);
+        t.setTextColor(0xFFE9EDF7);
         t.setText(sb.toString());
         t.setTextSize(14);
         t.setTextIsSelectable(true);
@@ -278,6 +298,7 @@ public class LauncherActivity extends Activity {
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_FILE && data.getData() != null) {
             final Uri u = data.getData();
+            setBusy(true);
             status.setText("Reading the file...");
             new Thread(() -> {
                 try {
@@ -290,17 +311,20 @@ public class LauncherActivity extends Activity {
                     handleIncoming(tmp, name, true);
                 } catch (final Exception e) {
                     CrashLog.note(this, "add mod failed: " + e);
-                    ui.post(() -> status.setText("Could not read that file: " + e.getMessage()));
+                    ui.post(() -> { setBusy(false); status.setText("Could not read that file: " + e.getMessage()); });
                 }
             }).start();
         } else if (req == REQ_BROWSE) {
             String path = data.getStringExtra("zip");
             String name = data.getStringExtra("name");
+            String modTitle = data.getStringExtra("modTitle");
             if (path != null) {
                 final File f = new File(path);
                 final String n = name == null ? f.getName() : name;
+                final String title = modTitle == null ? "" : modTitle.trim();
+                setBusy(true);
                 status.setText("Looking inside " + n + "...");
-                new Thread(() -> handleIncoming(f, n, true)).start();
+                new Thread(() -> handleIncoming(f, n, true, title)).start();
             }
         } else if (req == REQ_DATAWIN && data.getData() != null) {
             final Uri u = data.getData();
@@ -326,6 +350,8 @@ public class LauncherActivity extends Activity {
             if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
             else if (data.getData() != null) uris.add(data.getData());
             final Mod m = pendingMod;
+            pendingMod = null;
+            setBusy(true);
             status.setText("Copying music...");
             new Thread(() -> {
                 int n = 0;
@@ -336,34 +362,40 @@ public class LauncherActivity extends Activity {
                     } catch (Exception e) { CrashLog.note(this, "music copy failed: " + e); }
                 }
                 final int cnt = n;
-                ui.post(() -> { status.setText(cnt + " music file(s) added."); refresh(); });
+                ui.post(() -> { setBusy(false); status.setText(cnt + " music file(s) added."); refresh(); });
             }).start();
         }
     }
 
     /** A picked or downloaded file: a mod zip or a bare patch. Runs on a worker thread. */
     private void handleIncoming(final File f, final String name, final boolean deleteAfter) {
+        handleIncoming(f, name, deleteAfter, "");
+    }
+
+    private void handleIncoming(final File f, final String name, final boolean deleteAfter, final String preferredName) {
         try {
             if (startsWith(f, 0x50, 0x4B)) {
                 final ModZip.Scan scan = ModZip.scan(f);
-                ui.post(() -> reviewZip(f, name, scan, deleteAfter));
+                if (preferredName != null && !preferredName.trim().isEmpty()) scan.name = preferredName.trim();
+                ui.post(() -> { setBusy(false); reviewZip(f, name, scan, deleteAfter); });
             } else if (startsWith(f, 0xD6, 0xC3, 0xC4)) {
                 final int ch = ModZip.guessChapter(name);
                 ui.post(() -> {
-                    if (ch >= 0) installSingle(f, name, ch, deleteAfter);
+                    setBusy(false);
+                    if (ch >= 0) installSingle(f, name, ch, deleteAfter, preferredName);
                     else askChapter("Which chapter is " + name + " for?", c2 -> {
                         if (c2 < 0) { status.setText("Cancelled."); if (deleteAfter) f.delete(); }
-                        else installSingle(f, name, c2, deleteAfter);
+                        else installSingle(f, name, c2, deleteAfter, preferredName);
                     });
                 });
             } else {
                 if (deleteAfter) f.delete();
-                ui.post(() -> status.setText(name + " is neither a zip nor an .xdelta patch."));
+                ui.post(() -> { setBusy(false); status.setText(name + " is neither a zip nor an .xdelta patch."); });
             }
         } catch (final Exception e) {
             CrashLog.note(this, "reading " + name + " failed: " + e);
             if (deleteAfter) f.delete();
-            ui.post(() -> status.setText("Could not read " + name + ": " + e.getMessage()));
+            ui.post(() -> { setBusy(false); status.setText("Could not read " + name + ": " + e.getMessage()); });
         }
     }
 
@@ -378,11 +410,20 @@ public class LauncherActivity extends Activity {
     }
 
     private void installSingle(final File f, final String name, final int ch, final boolean deleteAfter) {
+        installSingle(f, name, ch, deleteAfter, "");
+    }
+
+    private void installSingle(final File f, final String name, final int ch, final boolean deleteAfter, final String preferredName) {
         status.setText("Adding the mod...");
         new Thread(() -> {
             try {
                 Vcdiff.requiredSourceSize(f); // throws if this is not an xdelta/VCDIFF patch
-                final Mod m = Mod.create(this, name, ch);
+                String sourceName = name;
+                int dot = sourceName.lastIndexOf('.');
+                if (dot > 0) sourceName = sourceName.substring(0, dot);
+                String displayName = preferredName == null || preferredName.trim().isEmpty() ? sourceName : preferredName.trim();
+                boolean gml = name.toLowerCase(java.util.Locale.ROOT).contains("android");
+                final Mod m = Mod.create(this, displayName, displayName, ch, gml, null);
                 Store.copy(f, m.patch());
                 if (deleteAfter) f.delete();
                 CrashLog.note(this, "added mod " + m.name + " for chapter " + m.chapter);
@@ -577,9 +618,15 @@ public class LauncherActivity extends Activity {
                     if (w == 0) { pendingChapter = ch; pick(REQ_DATAWIN, false); }
                     else {
                         File f = u.get(w - 1);
-                        f.delete();
+                        if (!f.delete()) {
+                            status.setText("Could not remove " + Sources.shortName(f));
+                            return;
+                        }
                         status.setText("Removed " + Sources.shortName(f));
                         refresh();
+                        List<Mod> affected = new ArrayList<>();
+                        for (Mod m : Mod.list(this)) if (m.chapter == ch) affected.add(m);
+                        if (!affected.isEmpty()) checkMods(affected, true);
                     }
                 }).setNegativeButton("Back", (d, w) -> gameFiles()).show();
     }
@@ -594,8 +641,18 @@ public class LauncherActivity extends Activity {
 
     private void setBusy(boolean b) {
         busy = b;
+        if (mainContent != null) setControlsEnabled(mainContent, !b);
         play.setEnabled(!b);
         original.setEnabled(!b);
+    }
+
+    private void setControlsEnabled(View view, boolean enabled) {
+        if (view == status || view == bar) return;
+        view.setEnabled(enabled);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) setControlsEnabled(group.getChildAt(i), enabled);
+        }
     }
 
     private void play(final boolean withMods) {
@@ -631,14 +688,24 @@ public class LauncherActivity extends Activity {
     }
 
     private void restore() {
+        if (busy) return;
         new AlertDialog.Builder(this).setTitle("Restore original")
                 .setMessage("Switch every mod off and remove the patched game files. The mods stay in the list and your saves are backed up first.")
-                .setPositiveButton("Restore", (d, w) -> new Thread(() -> {
-                    try { SaveStore.backup(this); } catch (Exception ignored) { }
-                    PatchEngine.restoreOriginal(getApplicationContext());
-                    CrashLog.note(this, "Restored original files");
-                    ui.post(() -> { status.setText("Original files restored."); refresh(); });
-                }).start())
+                .setPositiveButton("Restore", (d, w) -> {
+                    setBusy(true);
+                    status.setText("Backing up saves and restoring original files...");
+                    new Thread(() -> {
+                        try {
+                            SaveStore.backup(getApplicationContext());
+                            PatchEngine.restoreOriginal(getApplicationContext());
+                            CrashLog.note(this, "Restored original files");
+                            ui.post(() -> { setBusy(false); status.setText("Original files restored."); refresh(); });
+                        } catch (final Throwable e) {
+                            CrashLog.write(getApplicationContext(), "Restore failed", e);
+                            ui.post(() -> { setBusy(false); status.setText("Restore failed: " + e.getMessage()); });
+                        }
+                    }).start();
+                })
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -647,6 +714,16 @@ public class LauncherActivity extends Activity {
         if (mode != 0) SaveStore.writeTouchConfig(this, mode == 2);
         Intent i = new Intent();
         i.setComponent(new ComponentName(getPackageName(), GAME));
+        // The overlay hook needs the chapter name; without it Overlay.attach skipped the pad.
+        if (mode != 2) {
+            for (Mod m : enabledMods()) {
+                String wad = "chapter" + m.chapter + ".wad";
+                if (new File(Store.dir(this, "patched"), wad).isFile()) {
+                    i.putExtra("wad", wad);
+                    break;
+                }
+            }
+        }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
         finish();
@@ -778,6 +855,13 @@ public class LauncherActivity extends Activity {
 
     private LinearLayout.LayoutParams weight() {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private android.graphics.drawable.GradientDrawable roundRect(int color, int radius) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        return d;
     }
 
     private int dp(int v) {

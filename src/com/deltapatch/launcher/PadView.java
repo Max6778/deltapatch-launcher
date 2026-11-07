@@ -293,7 +293,8 @@ final class PadView extends View {
         try {
             long now = android.os.SystemClock.uptimeMillis();
             KeyEvent ev = new KeyEvent(now, now, action, code, 0);
-            act.getWindow().getDecorView().dispatchKeyEvent(ev);
+            // Let RunnerActivity see synthetic input before it reaches GameMaker.
+            act.dispatchKeyEvent(ev);
         } catch (Throwable ignored) { }
     }
 

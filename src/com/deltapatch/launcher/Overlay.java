@@ -5,6 +5,10 @@ import android.content.pm.ActivityInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
+import android.view.Gravity;
+import android.graphics.Color;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.util.regex.Matcher;
@@ -36,6 +40,7 @@ public final class Overlay {
             boolean gml = new File(Store.dir(a, "patched"), wad.replace(".wad", ".gmltouch")).exists();
             if (mode == 0 && gml) return; // auto: the game has its own touch UI
             build(a, wad);
+            showStartup(a);
             CrashLog.note(a, "touch buttons shown for " + wad);
         } catch (Throwable t) {
             CrashLog.note(a, "touch buttons failed: " + t);
@@ -98,5 +103,32 @@ public final class Overlay {
         root.addView(pad, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pad.addBarTo(root);
         a.addContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Briefly cover the native black startup frames with clear loading feedback. */
+    private static void showStartup(final Activity a) {
+        final FrameLayout cover = new FrameLayout(a);
+        cover.setBackgroundColor(0xEE10131B);
+        FrameLayout card = new FrameLayout(a);
+        card.setBackgroundColor(0xFF1D2432);
+        cover.addView(card, new FrameLayout.LayoutParams(dp(a, 300), dp(a, 128), Gravity.CENTER));
+        TextView title = new TextView(a);
+        title.setText("Loading DELTARUNE");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(18);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 68), Gravity.TOP));
+        ProgressBar progress = new ProgressBar(a);
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(a, 40), dp(a, 40), Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        pp.bottomMargin = dp(a, 10);
+        card.addView(progress, pp);
+        a.addContentView(cover, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cover.postDelayed(() -> {
+            if (cover.getParent() instanceof ViewGroup) ((ViewGroup) cover.getParent()).removeView(cover);
+        }, 1800);
+    }
+
+    private static int dp(Activity a, int value) {
+        return (int) (value * a.getResources().getDisplayMetrics().density + 0.5f);
     }
 }

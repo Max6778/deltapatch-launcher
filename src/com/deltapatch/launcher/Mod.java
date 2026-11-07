@@ -19,7 +19,7 @@ final class Mod {
     int chapter;
     boolean enabled;
     boolean gmlTouch;
-    String version = "", author = "", description = "", url = "", source = "";
+    String version = "", author = "", description = "", url = "", source = "", group = "";
 
     private Mod(String id, File dir) {
         this.id = id;
@@ -51,29 +51,49 @@ final class Mod {
 
     static List<Mod> list(Context c) {
         List<Mod> out = new ArrayList<>();
-        File[] ds = root(c).listFiles();
-        if (ds == null) return out;
-        Arrays.sort(ds);
-        for (File d : ds) {
-            File pf = new File(d, "mod.properties");
-            if (!d.isDirectory() || !pf.isFile() || !new File(d, "patch.xdelta").isFile()) continue;
-            try (FileInputStream in = new FileInputStream(pf)) {
-                Properties p = new Properties();
-                p.load(in);
-                Mod m = new Mod(d.getName(), d);
-                m.name = p.getProperty("name", d.getName());
-                m.chapter = Integer.parseInt(p.getProperty("chapter", "3"));
-                m.enabled = Store.prefs(c).getBoolean("modon." + d.getName(), false);
-                m.gmlTouch = Boolean.parseBoolean(p.getProperty("gmltouch", "false"));
-                m.version = p.getProperty("version", "");
-                m.author = p.getProperty("author", "");
-                m.description = p.getProperty("description", "");
-                m.url = p.getProperty("url", "");
-                m.source = p.getProperty("source", "");
-                out.add(m);
-            } catch (Exception ignored) { }
+        File[] top = root(c).listFiles();
+        if (top == null) return out;
+        Arrays.sort(top);
+        for (File entry : top) {
+            if (!entry.isDirectory()) continue;
+            if (new File(entry, "mod.properties").isFile()) {
+                Mod m = read(c, entry, "");
+                if (m != null) out.add(m);
+                continue;
+            }
+            // A GameBanana pack with multiple chapter patches has one folder per patch.
+            File[] children = entry.listFiles();
+            if (children == null) continue;
+            Arrays.sort(children);
+            for (File child : children) {
+                if (!child.isDirectory()) continue;
+                Mod m = read(c, child, entry.getName());
+                if (m != null) out.add(m);
+            }
         }
         return out;
+    }
+
+    private static Mod read(Context c, File d, String groupName) {
+        File pf = new File(d, "mod.properties");
+        if (!pf.isFile() || !new File(d, "patch.xdelta").isFile()) return null;
+        try (FileInputStream in = new FileInputStream(pf)) {
+            Properties p = new Properties();
+            p.load(in);
+            String id = p.getProperty("id", d.getName());
+            Mod m = new Mod(id, d);
+            m.name = p.getProperty("name", d.getName());
+            m.chapter = Integer.parseInt(p.getProperty("chapter", "3"));
+            m.enabled = Store.prefs(c).getBoolean("modon." + id, false);
+            m.gmlTouch = Boolean.parseBoolean(p.getProperty("gmltouch", "false"));
+            m.version = p.getProperty("version", "");
+            m.author = p.getProperty("author", "");
+            m.description = p.getProperty("description", "");
+            m.url = p.getProperty("url", "");
+            m.source = p.getProperty("source", "");
+            m.group = p.getProperty("group", groupName);
+            return m;
+        } catch (Exception ignored) { return null; }
     }
 
     /** A single .xdelta picked by hand. */
@@ -86,37 +106,51 @@ final class Mod {
     }
 
     static Mod create(Context c, String displayName, String idBase, int chapter, boolean gml, Map<String, String> extra) throws IOException {
+        return create(c, displayName, idBase, chapter, gml, extra, root(c), "");
+    }
+
+    static Mod create(Context c, String displayName, String idBase, int chapter, boolean gml,
+                      Map<String, String> extra, File parent, String groupName) throws IOException {
         String clean = idBase.replaceAll("[^A-Za-z0-9_\\- ]", "_").trim();
         if (clean.isEmpty()) clean = "mod";
         if (clean.length() > 60) clean = clean.substring(0, 60);
-        String id = clean.replace(' ', '_') + "_ch" + chapter;
-        File d = new File(root(c), id);
+        boolean nestedPackItem = !parent.equals(root(c));
+        String stem = nestedPackItem ? "Chapter " + chapter : clean;
+        parent.mkdirs();
+        String localId = stem;
+        File d = new File(parent, localId);
         int n = 2;
         while (d.exists()) {
-            d = new File(root(c), id + "_" + n);
-            n++;
+            localId = stem + " (" + n++ + ")";
+            d = new File(parent, localId);
         }
+        String prefId = localId.replaceAll("[^A-Za-z0-9_-]", "_");
+        String id = parent.equals(root(c)) ? prefId : parent.getName().replaceAll("[^A-Za-z0-9_-]", "_") + "__" + prefId;
         if (!d.mkdirs()) throw new IOException("Cannot create " + d);
         Properties p = new Properties();
+        p.setProperty("id", id);
         p.setProperty("name", displayName);
         p.setProperty("chapter", String.valueOf(chapter));
         p.setProperty("gmltouch", String.valueOf(gml));
+        if (!groupName.isEmpty()) p.setProperty("group", groupName);
         if (extra != null)
             for (Map.Entry<String, String> e : extra.entrySet())
                 if (e.getValue() != null && !e.getValue().isEmpty()) p.setProperty(e.getKey(), e.getValue());
         try (FileOutputStream os = new FileOutputStream(new File(d, "mod.properties"))) {
             p.store(os, "DeltaPatch mod");
         }
-        Mod m = new Mod(d.getName(), d);
+        Mod m = new Mod(id, d);
         m.name = displayName;
         m.chapter = chapter;
         m.enabled = true;
         m.gmlTouch = gml;
+        m.group = groupName;
         if (extra != null) {
             m.version = String.valueOf(extra.get("version") == null ? "" : extra.get("version"));
             m.author = String.valueOf(extra.get("author") == null ? "" : extra.get("author"));
             m.description = String.valueOf(extra.get("description") == null ? "" : extra.get("description"));
             m.url = String.valueOf(extra.get("url") == null ? "" : extra.get("url"));
+            m.source = String.valueOf(extra.get("source") == null ? "" : extra.get("source"));
         }
         Store.prefs(c).edit().putBoolean("modon." + m.id, true).apply();
         return m;
@@ -134,6 +168,11 @@ final class Mod {
         File[] fs = dir.listFiles();
         if (fs != null) for (File f : fs) f.delete();
         dir.delete();
+        File parent = dir.getParentFile();
+        if (parent != null && !parent.equals(root(c)) && parent.isDirectory()) {
+            File[] remaining = parent.listFiles();
+            if (remaining == null || remaining.length == 0) parent.delete();
+        }
         Store.prefs(c).edit().remove("modon." + id).remove("fit." + id).apply();
     }
 }

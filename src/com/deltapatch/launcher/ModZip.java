@@ -219,6 +219,20 @@ final class ModZip {
         List<Item> use = new ArrayList<>();
         for (Item it : s.items) if (it.chapter >= 0) use.add(it);
         boolean multi = use.size() > 1;
+        File installParent = Mod.root(c);
+        String groupName = "";
+        if (multi) {
+            groupName = s.name.isEmpty() ? s.zipBase : s.name;
+            String folder = groupName.replaceAll("[^A-Za-z0-9_\\- ]", "_").trim();
+            if (folder.isEmpty()) folder = "Mod pack";
+            if (folder.length() > 60) folder = folder.substring(0, 60);
+            String candidate = folder;
+            int suffix = 2;
+            while (new File(Mod.root(c), candidate).exists()) candidate = folder + "_" + suffix++;
+            installParent = new File(Mod.root(c), candidate);
+            if (!installParent.mkdirs()) throw new IOException("Cannot create mod pack folder " + installParent);
+            groupName = candidate;
+        }
         for (Item it : use) {
             String shortName = it.entry.substring(Math.max(it.entry.lastIndexOf('/'), it.entry.lastIndexOf('\\')) + 1);
             String display = s.name.isEmpty() ? shortName : s.name;
@@ -232,7 +246,8 @@ final class ModZip {
             props.put("url", s.url);
             props.put("package", s.packageId);
             props.put("source", shortName);
-            Mod m = Mod.create(c, display, display, it.chapter, gml, props);
+            String folderBase = multi ? "Chapter " + it.chapter : display;
+            Mod m = Mod.create(c, display, folderBase, it.chapter, gml, props, installParent, groupName);
             try {
                 extract(zip, it.entry, m.patch());
                 Vcdiff.requiredSourceSize(m.patch()); // throws if it is not a VCDIFF patch
@@ -247,6 +262,8 @@ final class ModZip {
             }
             out.add(m);
         }
+        if (multi && out.isEmpty()) installParent.delete();
+        else if (multi) notes.add("Installed together in the \"" + groupName + "\" folder");
         attachMusic(zip, s, out, notes);
         return out;
     }
