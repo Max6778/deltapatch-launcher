@@ -86,6 +86,7 @@ final class PadView extends View {
         float aspect = aspectGuess(a);
         lay = PadLayout.load(a, profile, aspect);
         buildBar();
+        probeRunner();
     }
 
     private static float aspectGuess(Context c) {
@@ -290,7 +291,11 @@ final class PadView extends View {
     // ------------------------------------------------------------------------------------------ keys
 
     private final java.util.HashMap<Integer, Long> downTimes = new java.util.HashMap<>();
-    private int logged;
+    private int logged;      // other keys
+    private int loggedDpad;  // arrows
+    private int loggedTouch;
+    private View runnerView; // the game's own GL view (found once)
+    private static boolean probed;
 
     private static boolean isDpad(int code) {
         return code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
@@ -300,37 +305,97 @@ final class PadView extends View {
     private void send(int action, int code) {
         try {
             long now = android.os.SystemClock.uptimeMillis();
-            KeyEvent ev;
             if (isDpad(code)) {
                 // The arrows already work this way, so leave them exactly as they were.
-                ev = new KeyEvent(now, now, action, code, 0);
-            } else {
-                // Letters, Enter, Shift, Ctrl and custom keys: build the event like a real keyboard sends it
-                // (keyboard source, a device id, the modifier flag). A bare 5-argument KeyEvent has source 0,
-                // which the runner can ignore for everything except the arrows.
-                long down = now;
-                if (action == KeyEvent.ACTION_DOWN) downTimes.put(code, now);
-                else if (downTimes.containsKey(code)) down = downTimes.remove(code);
-                int meta = 0;
-                if (action == KeyEvent.ACTION_DOWN) {
-                    if (code == KeyEvent.KEYCODE_SHIFT_LEFT) meta = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
-                    else if (code == KeyEvent.KEYCODE_CTRL_LEFT) meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
-                    else if (code == KeyEvent.KEYCODE_ALT_LEFT) meta = KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+                KeyEvent ev = new KeyEvent(now, now, action, code, 0);
+                boolean used = act.dispatchKeyEvent(ev);
+                if (loggedDpad < 4) {
+                    loggedDpad++;
+                    CrashLog.note(act, "pad key " + KeyEvent.keyCodeToString(code)
+                            + (action == KeyEvent.ACTION_DOWN ? " down" : " up") + " -> " + (used ? "taken" : "NOT taken"));
                 }
-                ev = new KeyEvent(down, now, action, code, 0, meta,
-                        android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
-                        KeyEvent.FLAG_FROM_SYSTEM, android.view.InputDevice.SOURCE_KEYBOARD);
+                return;
             }
-            // Let RunnerActivity see synthetic input before it reaches GameMaker.
-            boolean used = act.dispatchKeyEvent(ev);
-            if (logged < 8) { // first few keys only: shows in Logs whether the runner took them
+            // Letters, Enter, Shift, Ctrl and custom keys. The game reads them with keyboard_check(), exactly like
+            // the arrows, so the runner only has to see a real key event. Build it like a real keyboard sends it...
+            long down = now;
+            if (action == KeyEvent.ACTION_DOWN) downTimes.put(code, now);
+            else if (downTimes.containsKey(code)) down = downTimes.remove(code);
+            int meta = 0;
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (code == KeyEvent.KEYCODE_SHIFT_LEFT) meta = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+                else if (code == KeyEvent.KEYCODE_CTRL_LEFT) meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+                else if (code == KeyEvent.KEYCODE_ALT_LEFT) meta = KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+            }
+            KeyEvent ev = new KeyEvent(down, now, action, code, 0, meta,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_FROM_SYSTEM, android.view.InputDevice.SOURCE_KEYBOARD);
+            // ...and hand it over by three routes. A text box inside the runner (its on-screen-keyboard helper) can
+            // hold the focus and swallow letters before the game sees them, while the arrows slip past it. Routes 2
+            // and 3 skip whatever view has the focus. Sending a key down twice is harmless: the game only looks at
+            // "is this key held".
+            View focus = act.getCurrentFocus();
+            boolean r1 = act.dispatchKeyEvent(ev);                                   // 1: normal window route
+            boolean r2 = false;
+            if (code != KeyEvent.KEYCODE_BACK)                                       // 2: straight to the activity
+                r2 = action == KeyEvent.ACTION_DOWN ? act.onKeyDown(code, ev) : act.onKeyUp(code, ev);
+            View gl = runnerView();
+            boolean r3 = gl != null && gl.dispatchKeyEvent(ev);                      // 3: the game's own GL view
+            if (logged < 40) {
                 logged++;
                 CrashLog.note(act, "pad key " + KeyEvent.keyCodeToString(code)
-                        + (action == KeyEvent.ACTION_DOWN ? " down" : " up") + " -> " + (used ? "taken" : "NOT taken"));
+                        + (action == KeyEvent.ACTION_DOWN ? " down" : " up")
+                        + ": window=" + (r1 ? "taken" : "no") + " activity=" + (r2 ? "taken" : "no")
+                        + " glview=" + (gl == null ? "not found" : (r3 ? "taken" : "no"))
+                        + " focus=" + (focus == null ? "none" : focus.getClass().getSimpleName()));
             }
         } catch (Throwable t) {
-            if (logged < 8) { logged++; CrashLog.note(act, "pad key failed: " + t); }
+            if (logged < 40) { logged++; CrashLog.note(act, "pad key failed: " + t); }
         }
+    }
+
+    /** The runner's OpenGL view (DemoGLSurfaceView), found by walking the window once. */
+    private View runnerView() {
+        if (runnerView != null) return runnerView;
+        try {
+            runnerView = findGl(act.getWindow().getDecorView());
+        } catch (Throwable ignored) { }
+        return runnerView;
+    }
+
+    private View findGl(View v) {
+        if (v == null || v == this) return null;
+        if (v instanceof android.view.SurfaceView || v.getClass().getSimpleName().contains("GLSurfaceView")) return v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = findGl(g.getChildAt(i));
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    /** Once per run: write which key methods the runner has, so the next step does not need guessing. */
+    private void probeRunner() {
+        if (probed) return;
+        probed = true;
+        try {
+            StringBuilder sb = new StringBuilder("runner activity key methods:");
+            for (java.lang.reflect.Method m : act.getClass().getDeclaredMethods())
+                if (m.getName().toLowerCase(java.util.Locale.ROOT).contains("key")) sb.append(' ').append(m.getName());
+            CrashLog.note(act, sb.toString());
+        } catch (Throwable t) { CrashLog.note(act, "probe activity failed: " + t); }
+        try {
+            Class<?> j = Class.forName("com.yoyogames.runner.RunnerJNILib");
+            StringBuilder sb = new StringBuilder("RunnerJNILib input methods:");
+            for (java.lang.reflect.Method m : j.getDeclaredMethods()) {
+                String n = m.getName().toLowerCase(java.util.Locale.ROOT);
+                if (n.contains("key") || n.contains("touch") || n.contains("input") || n.contains("gamepad") || n.contains("event"))
+                    sb.append(' ').append(m.getName()).append('/').append(m.getParameterTypes().length);
+            }
+            CrashLog.note(act, sb.length() > 1500 ? sb.substring(0, 1500) : sb.toString());
+        } catch (Throwable t) { CrashLog.note(act, "probe jnilib failed: " + t); }
     }
 
     private void key(PadLayout.Btn b, int action) {
@@ -385,6 +450,14 @@ final class PadView extends View {
         if (hitGear(x, y) && gearId < 0) { gearId = id; return; }
         if (editing) { editDown(id, x, y); return; }
         if (lay.hidden) return;
+        if (loggedTouch < 25) {
+            loggedTouch++;
+            StringBuilder sb = new StringBuilder("pad touch x=" + Math.round(x) + " y=" + Math.round(y) + " guiW=" + Math.round(guiW()) + " hit=");
+            String hit = "none";
+            for (PadLayout.Btn b : lay.btns) if (hitBtn(b, x, y)) hit = b.label + "(key " + b.key + ")";
+            sb.append(hit);
+            CrashLog.note(act, sb.toString());
+        }
         for (int i = lay.btns.size() - 1; i >= 0; i--) {
             PadLayout.Btn b = lay.btns.get(i);
             if (b.ptr < 0 && hitBtn(b, x, y)) {
