@@ -289,13 +289,48 @@ final class PadView extends View {
 
     // ------------------------------------------------------------------------------------------ keys
 
+    private final java.util.HashMap<Integer, Long> downTimes = new java.util.HashMap<>();
+    private int logged;
+
+    private static boolean isDpad(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+    }
+
     private void send(int action, int code) {
         try {
             long now = android.os.SystemClock.uptimeMillis();
-            KeyEvent ev = new KeyEvent(now, now, action, code, 0);
+            KeyEvent ev;
+            if (isDpad(code)) {
+                // The arrows already work this way, so leave them exactly as they were.
+                ev = new KeyEvent(now, now, action, code, 0);
+            } else {
+                // Letters, Enter, Shift, Ctrl and custom keys: build the event like a real keyboard sends it
+                // (keyboard source, a device id, the modifier flag). A bare 5-argument KeyEvent has source 0,
+                // which the runner can ignore for everything except the arrows.
+                long down = now;
+                if (action == KeyEvent.ACTION_DOWN) downTimes.put(code, now);
+                else if (downTimes.containsKey(code)) down = downTimes.remove(code);
+                int meta = 0;
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (code == KeyEvent.KEYCODE_SHIFT_LEFT) meta = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+                    else if (code == KeyEvent.KEYCODE_CTRL_LEFT) meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+                    else if (code == KeyEvent.KEYCODE_ALT_LEFT) meta = KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+                }
+                ev = new KeyEvent(down, now, action, code, 0, meta,
+                        android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                        KeyEvent.FLAG_FROM_SYSTEM, android.view.InputDevice.SOURCE_KEYBOARD);
+            }
             // Let RunnerActivity see synthetic input before it reaches GameMaker.
-            act.dispatchKeyEvent(ev);
-        } catch (Throwable ignored) { }
+            boolean used = act.dispatchKeyEvent(ev);
+            if (logged < 8) { // first few keys only: shows in Logs whether the runner took them
+                logged++;
+                CrashLog.note(act, "pad key " + KeyEvent.keyCodeToString(code)
+                        + (action == KeyEvent.ACTION_DOWN ? " down" : " up") + " -> " + (used ? "taken" : "NOT taken"));
+            }
+        } catch (Throwable t) {
+            if (logged < 8) { logged++; CrashLog.note(act, "pad key failed: " + t); }
+        }
     }
 
     private void key(PadLayout.Btn b, int action) {
