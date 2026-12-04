@@ -64,16 +64,39 @@ jobs:
           curl --fail --location "$base/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar" -o build/lib/commons-lang3-3.18.0.jar
           for jar in build/lib/*.jar; do test -s "$jar" || { echo "Missing archive dependency: $jar"; exit 1; }; done
 
-      - name: Rebuild Commons Codec with D8-safe enum metadata
+      - name: Download archive reader sources and optional compile APIs
         run: |
           base=https://repo.maven.apache.org/maven2
-          curl --fail --location "$base/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0-sources.jar" -o build/commons-codec-sources.jar
-          mkdir -p build/codec-src build/codec-classes
-          (cd build/codec-src && jar xf ../commons-codec-sources.jar)
+          mkdir -p build/reader-sources build/compile-only
+          curl --fail --location "$base/com/github/junrar/junrar/8.1.2/junrar-8.1.2-sources.jar" -o build/reader-sources/junrar.jar
+          curl --fail --location "$base/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17-sources.jar" -o build/reader-sources/slf4j-api.jar
+          curl --fail --location "$base/org/apache/commons/commons-compress/1.28.0/commons-compress-1.28.0-sources.jar" -o build/reader-sources/commons-compress.jar
+          curl --fail --location "$base/commons-io/commons-io/2.20.0/commons-io-2.20.0-sources.jar" -o build/reader-sources/commons-io.jar
+          curl --fail --location "$base/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0-sources.jar" -o build/reader-sources/commons-codec.jar
+          curl --fail --location "$base/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0-sources.jar" -o build/reader-sources/commons-lang3.jar
+          # Commons Compress marks these optional at runtime but its source uses them for compilation.
+          curl --fail --location "$base/org/tukaani/xz/1.10/xz-1.10.jar" -o build/compile-only/xz.jar
+          curl --fail --location "$base/com/github/luben/zstd-jni/1.5.7-4/zstd-jni-1.5.7-4.jar" -o build/compile-only/zstd-jni.jar
+          curl --fail --location "$base/org/brotli/dec/0.1.2/dec-0.1.2.jar" -o build/compile-only/brotli-dec.jar
+          curl --fail --location "$base/org/ow2/asm/asm/9.8/asm-9.8.jar" -o build/compile-only/asm.jar
+          for jar in build/reader-sources/*.jar build/compile-only/*.jar; do test -s "$jar" || { echo "Missing archive source or compile API: $jar"; exit 1; }; done
+
+      - name: Rebuild archive readers with D8-safe parameter metadata
+        run: |
+          mkdir -p build/reader-src build/reader-classes
+          for source_jar in "$GITHUB_WORKSPACE"/build/reader-sources/*.jar; do
+            (cd build/reader-src && jar xf "$source_jar")
+          done
+          CP="$(printf '%s:' build/lib/*.jar build/compile-only/*.jar)"
           javac --release 8 -Xlint:-options -parameters -encoding UTF-8 \
-            -cp build/lib/commons-codec-1.19.0.jar -d build/codec-classes \
-            $(find build/codec-src -name '*.java' ! -name 'module-info.java')
-          jar uf build/lib/commons-codec-1.19.0.jar -C build/codec-classes .
+            -cp "$CP" -d build/reader-classes \
+            $(find build/reader-src -name '*.java' ! -name 'module-info.java')
+          jar uf build/lib/junrar-8.1.2.jar -C build/reader-classes com/github/junrar
+          jar uf build/lib/slf4j-api-2.0.17.jar -C build/reader-classes org/slf4j
+          jar uf build/lib/commons-compress-1.28.0.jar -C build/reader-classes org/apache/commons/compress
+          jar uf build/lib/commons-io-2.20.0.jar -C build/reader-classes org/apache/commons/io
+          jar uf build/lib/commons-codec-1.19.0.jar -C build/reader-classes org/apache/commons/codec
+          jar uf build/lib/commons-lang3-3.18.0.jar -C build/reader-classes org/apache/commons/lang3
 
       - name: Compile the launcher into a dex
         run: |
