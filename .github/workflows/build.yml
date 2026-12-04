@@ -64,6 +64,17 @@ jobs:
           curl --fail --location "$base/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar" -o build/lib/commons-lang3-3.18.0.jar
           for jar in build/lib/*.jar; do test -s "$jar" || { echo "Missing archive dependency: $jar"; exit 1; }; done
 
+      - name: Rebuild Commons Codec with D8-safe enum metadata
+        run: |
+          base=https://repo.maven.apache.org/maven2
+          curl --fail --location "$base/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0-sources.jar" -o build/commons-codec-sources.jar
+          mkdir -p build/codec-src build/codec-classes
+          (cd build/codec-src && jar xf ../commons-codec-sources.jar)
+          javac --release 8 -Xlint:-options -parameters -encoding UTF-8 \
+            -cp build/lib/commons-codec-1.19.0.jar -d build/codec-classes \
+            $(find build/codec-src -name '*.java' ! -name 'module-info.java')
+          jar uf build/lib/commons-codec-1.19.0.jar -C build/codec-classes .
+
       - name: Compile the launcher into a dex
         run: |
           SDK=$ANDROID_HOME/platforms/android-34/android.jar

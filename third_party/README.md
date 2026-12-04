@@ -15,6 +15,8 @@ Junrar's UnRAR license permits using the library to read and extract RAR files. 
 
 The three Commons libraries are Apache License 2.0 projects; include the upstream `LICENSE` and `NOTICE` files for each when redistributing the dependency jars outside the APK. SLF4J is MIT licensed; include its upstream license notice. Junrar and SLF4J sources: [Junrar](https://github.com/junrar/junrar), [SLF4J](https://www.slf4j.org/license.html). Apache sources: [Commons Compress](https://commons.apache.org/proper/commons-compress/), [Commons IO](https://commons.apache.org/proper/commons-io/), [Commons Codec](https://commons.apache.org/proper/commons-codec/), [Commons Lang](https://commons.apache.org/proper/commons-lang/).
 
+The build recompiles the Commons Codec 1.19.0 sources with `javac -parameters` and overlays the class files into its pinned jar before D8. The Android 34 D8 used by this workflow crashes on enum classes whose synthetic constructor parameter names are absent; rebuilding with parameter metadata avoids that compiler failure. The original Commons Codec license remains unchanged.
+
 ## Format limits
 
 - ZIP and RAR work on Android API 21 and newer.
