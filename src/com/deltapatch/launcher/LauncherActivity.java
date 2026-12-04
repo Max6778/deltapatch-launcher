@@ -33,7 +33,7 @@ import java.util.Map;
 
 /** Launcher: list of mods on top, Play / Play original at the bottom. */
 public class LauncherActivity extends Activity {
-    private static final int REQ_FILE = 1, REQ_OGG = 2, REQ_DATAWIN = 3, REQ_BROWSE = 4;
+    private static final int REQ_FILE = 1, REQ_OGG = 2, REQ_DATAWIN = 3, REQ_BROWSE = 4, REQ_DETAILS = 5;
     private static final String GAME = "com.hadrian.deltarune.RunnerActivity";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -161,7 +161,7 @@ public class LauncherActivity extends Activity {
         List<Mod> mods = Mod.list(this);
         if (mods.isEmpty()) {
             TextView t = new TextView(this);
-            t.setText("No mods yet. Add a mod zip or .xdelta file, or browse GameBanana.");
+            t.setText("No mods yet. Add a ZIP, RAR, or 7z archive or an .xdelta patch, or browse GameBanana.");
             t.setTextColor(0xFFB8C3D8);
             t.setPadding(dp(14), dp(18), dp(14), dp(18));
             t.setBackground(roundRect(0xFF1D2432, dp(12)));
@@ -223,58 +223,16 @@ public class LauncherActivity extends Activity {
     }
 
     private void details(final Mod m) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(m.name).append("\n\n");
-        sb.append("Chapter: ").append(m.chapter == 0 ? "menu" : String.valueOf(m.chapter)).append('\n');
-        if (!m.version.isEmpty()) sb.append("Version: ").append(m.version).append('\n');
-        if (!m.author.isEmpty()) sb.append("Author: ").append(m.author).append('\n');
-        if (!m.source.isEmpty()) sb.append("Patch file: ").append(m.source).append('\n');
-        sb.append("Size: ").append(Store.human(m.patch().length())).append('\n');
-        sb.append("Music files: ").append(m.oggs().size()).append('\n');
-        String f = m.fit(this);
-        sb.append("Game file: ").append(f.isEmpty() ? "not checked yet" : f.equals("none") ? "no game file fits" : "fits " + f).append('\n');
-        if (!m.description.isEmpty()) {
-            String d = m.description.length() > 700 ? m.description.substring(0, 700) + "..." : m.description;
-            sb.append('\n').append(d);
-        }
-        TextView t = new TextView(this);
-        t.setTextColor(0xFFE9EDF7);
-        t.setText(sb.toString());
-        t.setTextSize(14);
-        t.setTextIsSelectable(true);
-        t.setPadding(dp(16), dp(10), dp(16), dp(6));
-        ScrollView s = new ScrollView(this);
-        s.addView(t);
-        new AlertDialog.Builder(this).setView(s)
-                .setPositiveButton("Actions", (d, w) -> actions(m))
-                .setNegativeButton("Close", null).show();
-    }
-
-    private void actions(final Mod m) {
-        final List<String> items = new ArrayList<>();
-        items.add("Check if it fits my game files");
-        items.add("Add music (.ogg)");
-        if (m.url.startsWith("http")) items.add("Open the mod page");
-        items.add("Import a data.win for chapter " + m.chapter);
-        items.add("Remove this mod");
-        new AlertDialog.Builder(this).setTitle(m.name)
-                .setItems(items.toArray(new String[0]), (d, w) -> {
-                    String it = items.get(w);
-                    if (it.startsWith("Check")) checkMods(Collections.singletonList(m), true);
-                    else if (it.startsWith("Add music")) { pendingMod = m; pick(REQ_OGG, true); }
-                    else if (it.startsWith("Open")) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(m.url)));
-                    else if (it.startsWith("Import")) { pendingChapter = m.chapter; pick(REQ_DATAWIN, false); }
-                    else new AlertDialog.Builder(this).setMessage("Remove \"" + m.name + "\"?")
-                            .setPositiveButton("Remove", (d2, w2) -> { m.delete(this); refresh(); })
-                            .setNegativeButton("Cancel", null).show();
-                }).show();
+        Intent i = new Intent(this, ModDetailsActivity.class);
+        i.putExtra("id", m.id);
+        startActivityForResult(i, REQ_DETAILS);
     }
 
     // ---------------------------------------------------------------- add a mod
 
     private void addMod() {
         pick(REQ_FILE, false);
-        status.setText("Pick a mod zip (from GameBanana) or an .xdelta file.");
+        status.setText("Pick a ZIP, RAR, or 7z mod archive, or an .xdelta patch.");
     }
 
     private void pick(int req, boolean multiple) {
@@ -296,6 +254,18 @@ public class LauncherActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null) return;
+        if (req == REQ_DETAILS) {
+            refresh();
+            String action = data.getStringExtra("action");
+            if ("check".equals(action)) {
+                Mod m = Mod.byId(this, data.getStringExtra("id"));
+                if (m != null) checkMods(Collections.singletonList(m), true);
+            } else if ("game_file".equals(action)) {
+                pendingChapter = data.getIntExtra("chapter", 3);
+                pick(REQ_DATAWIN, false);
+            }
+            return;
+        }
         if (req == REQ_FILE && data.getData() != null) {
             final Uri u = data.getData();
             setBusy(true);
@@ -367,19 +337,19 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    /** A picked or downloaded file: a mod zip or a bare patch. Runs on a worker thread. */
+    /** A picked or downloaded archive or bare patch. Runs on a worker thread. */
     private void handleIncoming(final File f, final String name, final boolean deleteAfter) {
         handleIncoming(f, name, deleteAfter, "");
     }
 
     private void handleIncoming(final File f, final String name, final boolean deleteAfter, final String preferredName) {
         try {
-            if (startsWith(f, 0x50, 0x4B)) {
-                final ModZip.Scan scan = ModZip.scan(f);
+            if (ModArchive.detect(f) != null) {
+                final ModArchive.Scan scan = ModArchive.scan(f);
                 if (preferredName != null && !preferredName.trim().isEmpty()) scan.name = preferredName.trim();
                 ui.post(() -> { setBusy(false); reviewZip(f, name, scan, deleteAfter); });
             } else if (startsWith(f, 0xD6, 0xC3, 0xC4)) {
-                final int ch = ModZip.guessChapter(name);
+                final int ch = ModArchive.guessChapter(name);
                 ui.post(() -> {
                     setBusy(false);
                     if (ch >= 0) installSingle(f, name, ch, deleteAfter, preferredName);
@@ -390,7 +360,7 @@ public class LauncherActivity extends Activity {
                 });
             } else {
                 if (deleteAfter) f.delete();
-                ui.post(() -> { setBusy(false); status.setText(name + " is neither a zip nor an .xdelta patch."); });
+                ui.post(() -> { setBusy(false); status.setText(name + " is not a supported ZIP, RAR, 7z, or .xdelta file."); });
             }
         } catch (final Exception e) {
             CrashLog.note(this, "reading " + name + " failed: " + e);
@@ -443,23 +413,23 @@ public class LauncherActivity extends Activity {
         }).start();
     }
 
-    private void reviewZip(final File zip, final String name, final ModZip.Scan scan, final boolean deleteAfter) {
+    private void reviewZip(final File zip, final String name, final ModArchive.Scan scan, final boolean deleteAfter) {
         if (scan.items.isEmpty()) {
             if (deleteAfter) zip.delete();
             status.setText("No patch found in " + name + ".");
-            new AlertDialog.Builder(this).setTitle("No .xdelta patch in this zip")
+            new AlertDialog.Builder(this).setTitle("No .xdelta patch in this archive")
                     .setMessage(scan.fullDataWin
                             ? "This mod ships a whole game file (data.win) instead of a patch. The launcher can only use .xdelta patches."
-                            : "The zip has no .xdelta file. Open the mod page and look for another download.")
+                            : "This archive has no .xdelta patch. Open the mod page and look for another download.")
                     .setPositiveButton("OK", null).show();
             return;
         }
         resolveChapters(zip, name, scan, deleteAfter, 0);
     }
 
-    private void resolveChapters(final File zip, final String name, final ModZip.Scan scan, final boolean deleteAfter, final int from) {
+    private void resolveChapters(final File zip, final String name, final ModArchive.Scan scan, final boolean deleteAfter, final int from) {
         for (int i = from; i < scan.items.size(); i++) {
-            final ModZip.Item it = scan.items.get(i);
+            final ModArchive.Item it = scan.items.get(i);
             if (it.chapter >= 0) continue;
             final int next = i + 1;
             askChapter("Which chapter is " + it.entry.substring(it.entry.lastIndexOf('/') + 1) + " for?", c2 -> {
@@ -472,10 +442,10 @@ public class LauncherActivity extends Activity {
         confirmZip(zip, name, scan, deleteAfter);
     }
 
-    private void confirmZip(final File zip, final String name, final ModZip.Scan scan, final boolean deleteAfter) {
+    private void confirmZip(final File zip, final String name, final ModArchive.Scan scan, final boolean deleteAfter) {
         StringBuilder sb = new StringBuilder();
         int n = 0;
-        for (ModZip.Item it : scan.items) {
+        for (ModArchive.Item it : scan.items) {
             if (it.chapter < 0) continue;
             n++;
             sb.append(it.chapter == 0 ? "menu" : "chapter " + it.chapter).append(":  ")
@@ -497,13 +467,13 @@ public class LauncherActivity extends Activity {
                 .setOnCancelListener(d -> { if (deleteAfter) zip.delete(); }).show();
     }
 
-    private void installZip(final File zip, final ModZip.Scan scan, final boolean deleteAfter) {
+    private void installZip(final File zip, final ModArchive.Scan scan, final boolean deleteAfter) {
         status.setText("Installing...");
         setBusy(true);
         new Thread(() -> {
             final List<String> notes = new ArrayList<>();
             try {
-                final List<Mod> mods = ModZip.install(this, zip, scan, notes, null);
+                final List<Mod> mods = ModArchive.install(this, zip, scan, notes, null);
                 CrashLog.note(this, "installed " + mods.size() + " mod(s) from " + zip.getName());
                 if (deleteAfter) zip.delete();
                 ui.post(() -> {
@@ -731,53 +701,8 @@ public class LauncherActivity extends Activity {
 
     // ---------------------------------------------------------------- settings
 
-    private static long dirSize(File d) {
-        long n = 0;
-        File[] fs = d.listFiles();
-        if (fs != null) for (File f : fs) n += f.isDirectory() ? dirSize(f) : f.length();
-        return n;
-    }
-
     private void settings() {
-        final int mode = Store.prefs(this).getInt("ctlmode", 0);
-        final int size = Store.prefs(this).getInt("ctlsize", 1);
-        final int alpha = Store.prefs(this).getInt("ctlalpha", 1);
-        final int orient = Store.prefs(this).getInt("orient", 0);
-        String[] modes = {"Auto (launcher buttons only if the mod has no touch controls)",
-                "Launcher buttons (works with any mod)", "Game's own controls (Hadrian's)"};
-        String[] sizes = {"small", "medium (like Kristal)", "large"};
-        String[] alphas = {"faint", "normal (like Kristal)", "strong"};
-        String[] orients = {"landscape, locked", "reverse landscape, locked", "follow the sensor (can flip on its own)"};
-        final long cache = dirSize(Store.dir(this, "built")) + dirSize(Store.dir(this, "tmp"));
-        String[] items = {
-                "Touch controls: " + modes[mode],
-                "Launcher button size: " + sizes[size],
-                "Launcher button opacity: " + alphas[alpha],
-                "Screen: " + orients[orient],
-                "Reset all saved button layouts",
-                "Clear build cache (" + Store.human(cache) + ")",
-                "Show logs"};
-        new AlertDialog.Builder(this).setTitle("Settings")
-                .setItems(items, (d, w) -> {
-                    if (w == 0) Store.prefs(this).edit().putInt("ctlmode", (mode + 1) % 3).apply();
-                    else if (w == 1) Store.prefs(this).edit().putInt("ctlsize", (size + 1) % 3).apply();
-                    else if (w == 2) Store.prefs(this).edit().putInt("ctlalpha", (alpha + 1) % 3).apply();
-                    else if (w == 3) Store.prefs(this).edit().putInt("orient", (orient + 1) % 3).apply();
-                    else if (w == 4) {
-                        PadLayout.deleteAll(this);
-                        status.setText("Button layouts reset. In the game, tap the gear (top left) to edit them.");
-                    }
-                    else if (w == 5) {
-                        for (String n : new String[]{"built", "tmp"}) {
-                            File[] fs = Store.dir(this, n).listFiles();
-                            if (fs != null) for (File f : fs) f.delete();
-                        }
-                        status.setText("Build cache cleared. The next PLAY rebuilds the chapters.");
-                    }
-                    else { showLogs(); return; }
-                    settings();
-                })
-                .setNegativeButton("Close", null).show();
+        startActivity(new Intent(this, SettingsActivity.class));
     }
 
     // ---------------------------------------------------------------- logs

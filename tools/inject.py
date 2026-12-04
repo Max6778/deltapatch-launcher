@@ -95,7 +95,8 @@ def patch_manifest(dec: pathlib.Path, new_pkg: str) -> None:
     if LAUNCHER_CLASS not in names:
         add(LAUNCHER_CLASS, True)
     for extra in ("com.deltapatch.launcher.SavesActivity", "com.deltapatch.launcher.SaveEditorActivity",
-                  "com.deltapatch.launcher.ModBrowserActivity"):
+                  "com.deltapatch.launcher.ModBrowserActivity", "com.deltapatch.launcher.ModDetailsActivity",
+                  "com.deltapatch.launcher.SettingsActivity", "com.deltapatch.launcher.LogsActivity"):
         if extra not in names:
             add(extra, False)
 

@@ -5,9 +5,12 @@ saves backed up and writes a log when something crashes. Do not share an APK tha
 
 ## Using it
 (Update steps from an older version: `docs/UPDATE-STEPS.md`.)
-* **Add mod** > pick the chapter > pick the `.xdelta` (> optionally pick `.ogg` music). Tick the mods you want.
+* **Add mod** > pick a ZIP, RAR, or 7z mod archive, or a raw `.xdelta` patch. Choose a chapter if asked and optionally add
+  `.ogg` music. Tick the mods you want.
 * **PLAY** builds the patched chapter from the bundled PC `data.win` (first time takes a minute, then it is cached)
   and starts the game. **Play original** starts the unmodified game.
+* **Mod packages**: add ZIP, RAR, or 7z archives from storage or GameBanana. 7z needs Android 8.0 or newer; ZIP and RAR
+  work on Android 5.0 and newer. Password-protected and multipart archives are not supported.
 * **Restore** switches all mods off and removes the patched files. The originals live inside the APK and are never
   modified. Saves are backed up automatically before every play, restore and edit (`Saves` also imports/exports/edits).
 * **Settings**: choose the touch controls (Auto / launcher buttons / the game's own Hadrian controls), button size and
@@ -27,7 +30,7 @@ saves backed up and writes a log when something crashes. Do not share an APK tha
 ## What changed in this version
 * Fixes the start-up crash "Unable to locate assets": the port looked up the APK by the hard-coded original package
   name; the injector now rewrites that one literal to the new package.
-* No microphone permission/pop-up. Simplified screen. Mods are managed (add / tick / remove / restore).
+* No microphone permission/pop-up. The redesigned mod library keeps Play in reach, with full-page mod details and Settings.
 * Touch buttons (arrows, Z, X, C) are drawn over chapters built from a PC file, because the PC game has no touch UI.
 
 ## Porting a PC mod to Android (touch controls included)
@@ -61,6 +64,12 @@ Known sizes: Kaizo Knight needs a chapter 3 file of 126,284,402 bytes; DR-InfiKn
 The launcher reads xdelta/VCDIFF patches with no secondary compression (what Delta Patcher makes; with xdelta3 use `-S none`).
 The port workflow already does this.
 
+## Mod archive formats
+ZIP, RAR, and 7z packages can contain the same `.xdelta` patches, metadata, icons, and optional `.ogg` music. RAR
+support uses Junrar; 7z support uses Apache Commons Compress and is available on Android 8.0 (API 26) or newer. The 7z
+reader has a 128 MiB LZMA/LZMA2 memory limit, RAR dictionaries are limited to 128 MiB, and extracted entries are capped at 512 MiB each. Password-protected, multipart, malformed archives, and unsupported 7z
+compression methods are reported as import errors. Dependency versions and license notes are in `third_party/README.md`.
+
 ## What was learned from testing
 * A raw PC mod patch boots on this runner (save-file screen reached). It crashes now and then with
   "DoAdd :1: undefined value" in obj_gamecontroller_Other_75; restarting fixes it. The port script guards that line.
@@ -91,6 +100,6 @@ See `CHANGES.md` for what changed in this version.
 
 ## In the launcher
 
-- Add mod: pick a mod zip or an .xdelta. Several patches and the chapter of each are found automatically.
+- Add mod: pick a ZIP, RAR, or 7z mod archive, or an .xdelta. Several patches and the chapter of each are found automatically.
 - Browse GameBanana: find and download DELTARUNE mods.
 - Game files: import your own data.win (from Steam) when a mod needs another game version.

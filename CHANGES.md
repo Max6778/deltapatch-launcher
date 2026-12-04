@@ -1,3 +1,11 @@
+## Launcher refresh
+- The launcher uses a clearer dark mod library with spaced cards, visible game-file status, and prominent Play actions.
+- Installed mod details, Settings, and GameBanana mod pages now open as full screens.
+- Mod packages can be imported from ZIP and RAR files, plus supported 7z files on Android 8.0 or newer.
+- Multi-chapter mod downloads stay grouped under the mod title; the launcher checks supported archives before installing.
+- Long-running installs, imports, patch checks, restore, and downloads show progress and prevent overlapping launcher actions.
+- The touch pad sends keys through the game runner and adds a short startup loading card.
+
 ## Launcher reliability
 - Restore now locks the launcher while backing up saves and removing patched files, and reports backup or restore errors.
 - Long-running patch, install, import, and fit-check operations disable other launcher controls to avoid overlapping file changes.

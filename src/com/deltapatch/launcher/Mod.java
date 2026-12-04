@@ -96,6 +96,12 @@ final class Mod {
         } catch (Exception ignored) { return null; }
     }
 
+    static Mod byId(Context c, String id) {
+        if (id == null || !id.matches("[A-Za-z0-9_ -]{1,80}")) return null;
+        for (Mod m : list(c)) if (m.id.equals(id)) return m;
+        return null;
+    }
+
     /** A single .xdelta picked by hand. */
     static Mod create(Context c, String fileName, int chapter) throws IOException {
         String base = fileName;

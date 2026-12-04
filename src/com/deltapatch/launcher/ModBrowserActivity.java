@@ -40,7 +40,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Browse the DELTARUNE mods on GameBanana (public API v11) and download one. The finished zip is handed back to the
+ * Browse the DELTARUNE mods on GameBanana (public API v11) and download one. The finished archive is handed back to the
  * launcher, which looks inside it, picks the chapter of every patch and checks it against the game files.
  */
 public class ModBrowserActivity extends Activity {
@@ -54,6 +54,7 @@ public class ModBrowserActivity extends Activity {
     private final LruCache<String, Bitmap> previewCache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
     };
+    private LinearLayout root;
     private LinearLayout list;
     private TextView status;
     private ProgressBar bar;
@@ -64,12 +65,13 @@ public class ModBrowserActivity extends Activity {
     private boolean complete, loading;
     private String query = "";
     private volatile AtomicBoolean downloadCancel;
+    private boolean detailsShown;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         int p = dp(12);
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(p, p, p, p);
         root.setBackgroundColor(0xFF10131B);
@@ -441,19 +443,24 @@ public class ModBrowserActivity extends Activity {
             description.setPadding(0, 0, 0, dp(8)); content.addView(description);
         }
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(name).setView(scroll)
-                .setNeutralButton("Open GameBanana page", (dd, w) -> startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://gamebanana.com/mods/" + id))))
-                .setNegativeButton("Close", null);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(14), dp(14), dp(14), dp(12));
+        page.setBackgroundColor(0xFF10131B);
+        page.addView(LauncherUi.title(this, name));
+        page.addView(LauncherUi.muted(this, "GAMEBANANA MOD"));
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        page.addView(btn("Open GameBanana page", v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://gamebanana.com/mods/" + id)))));
         if (files == null || files.length() == 0) {
             TextView unavailable = new TextView(this);
             unavailable.setText("This mod has no downloadable file here.");
             unavailable.setTextColor(0xFFB8C3D8);
             unavailable.setPadding(0, dp(12), 0, dp(12));
             content.addView(unavailable);
-            builder.setPositiveButton("OK", null);
+            page.addView(btn("Back to mods", v -> backToList()));
         } else {
-            builder.setPositiveButton("Install", (dd, w) -> {
+            page.addView(btn("Choose a download", v -> {
                 List<String> labels = new ArrayList<>();
                 List<JSONObject> fl = new ArrayList<>();
                 for (int i = 0; i < files.length(); i++) {
@@ -461,9 +468,22 @@ public class ModBrowserActivity extends Activity {
                     fl.add(f); labels.add(f.optString("_sFile") + "  (" + Store.human(f.optLong("_nFilesize")) + ")");
                 }
                 chooseFile(name, labels, fl);
-            });
+            }));
+            page.addView(btn("Back to mods", v -> backToList()));
         }
-        builder.show();
+        detailsShown = true;
+        setContentView(page);
+    }
+
+    private void backToList() {
+        detailsShown = false;
+        setContentView(root);
+        render();
+    }
+
+    @Override public void onBackPressed() {
+        if (detailsShown) backToList();
+        else super.onBackPressed();
     }
 
     private void openPreview(String url) {
@@ -483,10 +503,10 @@ public class ModBrowserActivity extends Activity {
                     final String url = f.optString("_sDownloadUrl", "");
                     final long size = f.optLong("_nFilesize");
                     String lower = fname.toLowerCase(Locale.ROOT);
-                    boolean archive = lower.endsWith(".zip");
+                    boolean archive = lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z");
                     boolean patch = lower.endsWith(".xdelta") || lower.endsWith(".vcdiff") || lower.endsWith(".xdelta3");
                     if (!archive && !patch) {
-                        new AlertDialog.Builder(this).setMessage("Choose a .zip mod pack or a direct .xdelta patch.")
+                        new AlertDialog.Builder(this).setMessage("Choose a .zip, .rar, or .7z mod pack, or a direct .xdelta patch.")
                                 .setPositiveButton("OK", null).show();
                         return;
                     }
@@ -555,7 +575,8 @@ public class ModBrowserActivity extends Activity {
                     }
                 }
                 String lower = fname.toLowerCase(Locale.ROOT);
-                boolean valid = lower.endsWith(".zip") ? startsWithZip(out) : startsWithVcdiff(out);
+                boolean archive = lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z");
+                boolean valid = archive ? ModArchive.detect(out) != null : startsWithVcdiff(out);
                 if (!valid) throw new IOException("The download does not match its file type.");
                 final String path = out.getAbsolutePath();
                 ui.post(() -> {
@@ -583,12 +604,6 @@ public class ModBrowserActivity extends Activity {
                 if (c != null) c.disconnect();
             }
         }).start();
-    }
-
-    private static boolean startsWithZip(File f) {
-        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
-            return in.read() == 0x50 && in.read() == 0x4B;
-        } catch (IOException e) { return false; }
     }
 
     private static boolean startsWithVcdiff(File f) {

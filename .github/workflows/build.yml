@@ -52,13 +52,26 @@ jobs:
       - name: Get apktool
         run: curl -L -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
 
+      - name: Download archive readers
+        run: |
+          mkdir -p build/lib
+          base=https://repo.maven.apache.org/maven2
+          curl --fail --location "$base/com/github/junrar/junrar/8.1.2/junrar-8.1.2.jar" -o build/lib/junrar-8.1.2.jar
+          curl --fail --location "$base/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar" -o build/lib/slf4j-api-2.0.17.jar
+          curl --fail --location "$base/org/apache/commons/commons-compress/1.28.0/commons-compress-1.28.0.jar" -o build/lib/commons-compress-1.28.0.jar
+          curl --fail --location "$base/commons-io/commons-io/2.20.0/commons-io-2.20.0.jar" -o build/lib/commons-io-2.20.0.jar
+          curl --fail --location "$base/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0.jar" -o build/lib/commons-codec-1.19.0.jar
+          curl --fail --location "$base/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar" -o build/lib/commons-lang3-3.18.0.jar
+          for jar in build/lib/*.jar; do test -s "$jar" || { echo "Missing archive dependency: $jar"; exit 1; }; done
+
       - name: Compile the launcher into a dex
         run: |
           SDK=$ANDROID_HOME/platforms/android-34/android.jar
           BT=$ANDROID_HOME/build-tools/34.0.0
           mkdir -p build/classes build/dex
-          javac --release 8 -Xlint:-options -cp "$SDK" -d build/classes $(find src -name '*.java')
-          $BT/d8 --release --min-api 21 --lib "$SDK" --output build/dex $(find build/classes -name '*.class')
+          CP="$SDK:$(printf '%s:' build/lib/*.jar)"
+          javac --release 8 -Xlint:-options -cp "$CP" -d build/classes $(find src -name '*.java')
+          $BT/d8 --release --min-api 21 --lib "$SDK" --output build/dex $(find build/classes -name '*.class') build/lib/*.jar
           ls -la build/dex
 
       - name: Decode base.apk
