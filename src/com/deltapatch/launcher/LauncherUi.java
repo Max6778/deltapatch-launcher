@@ -14,8 +14,8 @@ import android.widget.TextView;
 
 /** Small shared style helpers for the launcher’s native Java screens. */
 final class LauncherUi {
-    static final int BG=0xff101318, SURFACE=0xff1a2028, SURFACE_RAISED=0xff222a34;
-    static final int TEXT=0xfff3f5f7, MUTED=0xffaab5c2, ACCENT=0xffa9d5ff, BORDER=0xff303a46;
+    static final int BG=0xff0c121b, SURFACE=0xff151f2b, SURFACE_RAISED=0xff202e40;
+    static final int TEXT=0xffedf6ff, MUTED=0xffa7bfd3, ACCENT=0xff75d2f4, BORDER=0xff2c4156;
     private LauncherUi() { }
     static void applyWindow(Activity a){a.getWindow().setStatusBarColor(BG);a.getWindow().setNavigationBarColor(BG);a.getWindow().getDecorView().setSystemUiVisibility(0);}
     static LinearLayout page(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(c,18),dp(c,14),dp(c,18),dp(c,12));l.setBackgroundColor(BG);return l;}

@@ -31,16 +31,25 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
-/** Launcher: list of mods on top, Play / Play original at the bottom. */
+/** Main launcher screen for starting the game and managing mods and downloads. */
 public class LauncherActivity extends Activity {
-    private static final int REQ_FILE = 1, REQ_OGG = 2, REQ_DATAWIN = 3, REQ_BROWSE = 4, REQ_DETAILS = 5;
+    private static final int REQ_FILE = 1, REQ_OGG = 2, REQ_DATAWIN = 3, REQ_BROWSE = 4, REQ_DETAILS = 5, REQ_DOWNLOADS = 6;
     private static final String GAME = "com.hadrian.deltarune.RunnerActivity";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable downloadRefresh = new Runnable() {
+        @Override public void run() {
+            refreshDownloadSummary();
+            if (!isFinishing() && !isDestroyed()) ui.postDelayed(this, 3000);
+        }
+    };
     private LinearLayout modList;
     private TextView status, crashNote, bundleNote;
+    private TextView modsSummary, downloadsSummary;
     private ProgressBar bar;
     private Button play, original;
+    private ScrollView mainScroll;
+    private LinearLayout modsSection;
     private View mainContent;
     private volatile boolean busy;
     private int pendingChapter = 3;
@@ -51,73 +60,133 @@ public class LauncherActivity extends Activity {
         super.onCreate(b);
         CrashLog.install(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        int p = dp(12);
+        getWindow().setStatusBarColor(LauncherUi.BG);
+        getWindow().setNavigationBarColor(LauncherUi.BG);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(p, p, p, p);
-        root.setBackgroundColor(0xFF10131B);
+        root.setBackgroundColor(LauncherUi.BG);
 
-        TextView title = new TextView(this);
-        title.setText("DELTARUNE mods");
-        title.setTextSize(26);
-        title.setTextColor(0xFFF4F6FF);
-        title.setPadding(0, dp(4), 0, dp(8));
-        root.addView(title);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(18), dp(10), dp(18), dp(8));
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        TextView title = LauncherUi.title(this, "DELTARUNE");
+        title.setTextSize(24);
+        title.setLetterSpacing(0.045f);
+        identity.addView(title);
+        TextView label = LauncherUi.muted(this, "PATCH LAUNCHER");
+        label.setTextSize(10);
+        label.setLetterSpacing(0.12f);
+        identity.addView(label);
+        top.addView(identity, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(LauncherUi.button(this, "Settings", v -> settings(), false));
+        root.addView(top);
 
-        bundleNote = new TextView(this);
-        bundleNote.setTextSize(12);
-        bundleNote.setTextColor(0xFFB8C3D8);
-        bundleNote.setPadding(dp(12), dp(10), dp(12), dp(10));
-        bundleNote.setBackground(roundRect(0xFF1D2432, dp(12)));
-        root.addView(bundleNote);
+        mainScroll = new ScrollView(this);
+        mainScroll.setClipToPadding(false);
+        mainScroll.setPadding(0, dp(4), 0, dp(12));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), 0, dp(18), dp(14));
+        mainScroll.addView(content);
+        root.addView(mainScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        crashNote = new TextView(this);
-        crashNote.setTextColor(0xFFFFA7A7);
-        crashNote.setBackground(roundRect(0xFF382126, dp(12)));
-        crashNote.setPadding(0, dp(6), 0, dp(6));
-        crashNote.setOnClickListener(v -> showLogs());
-        root.addView(crashNote);
-
-        TextView mh = new TextView(this);
-        mh.setText("Mods (tick the ones to play, tap a name for details)");
-        mh.setTextSize(15);
-        mh.setTextColor(0xFFF4F6FF);
-        mh.setPadding(0, dp(8), 0, dp(2));
-        root.addView(mh);
-
-        ScrollView sv = new ScrollView(this);
-        modList = new LinearLayout(this);
-        modList.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(modList);
-        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout tools = new LinearLayout(this);
-        tools.addView(btn("Add mod", v -> addMod()), weight());
-        tools.addView(btn("Browse GameBanana", v -> startActivityForResult(new Intent(this, ModBrowserActivity.class), REQ_BROWSE)), weight());
-        tools.addView(btn("Saves", v -> startActivity(new Intent(this, SavesActivity.class))), weight());
-        root.addView(tools);
-        LinearLayout tools2 = new LinearLayout(this);
-        tools2.addView(btn("Game files", v -> gameFiles()), weight());
-        tools2.addView(btn("Restore", v -> restore()), weight());
-        tools2.addView(btn("Settings", v -> settings()), weight());
-        root.addView(tools2);
-
-        status = new TextView(this);
-        status.setText("Ready.");
-        status.setTextColor(0xFFB8C3D8);
-        root.addView(status);
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(18), dp(18), dp(18), dp(16));
+        hero.setBackground(roundRect(0xFF14283A, dp(20)));
+        TextView heroTitle = LauncherUi.heading(this, "Ready for another run?");
+        heroTitle.setTextSize(22);
+        hero.addView(heroTitle);
+        bundleNote = LauncherUi.muted(this, "");
+        bundleNote.setPadding(0, dp(7), 0, dp(12));
+        hero.addView(bundleNote);
+        LinearLayout playRow = new LinearLayout(this);
+        play = LauncherUi.button(this, "PLAY WITH MODS", v -> play(true), true);
+        original = LauncherUi.button(this, "Play original", v -> play(false), false);
+        playRow.addView(play, new LinearLayout.LayoutParams(0, dp(58), 1.4f));
+        LinearLayout.LayoutParams originalParams = new LinearLayout.LayoutParams(0, dp(58), 1f);
+        originalParams.leftMargin = dp(8);
+        playRow.addView(original, originalParams);
+        hero.addView(playRow);
+        status = LauncherUi.muted(this, "Ready.");
+        status.setPadding(0, dp(12), 0, 0);
+        hero.addView(status);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
-        root.addView(bar);
+        hero.addView(bar);
+        content.addView(hero, sectionMargin());
 
-        LinearLayout bottom = new LinearLayout(this);
-        play = btn("PLAY", v -> play(true));
-        play.setTextSize(18);
-        original = btn("Play original", v -> play(false));
-        bottom.addView(play, new LinearLayout.LayoutParams(0, dp(64), 2f));
-        bottom.addView(original, new LinearLayout.LayoutParams(0, dp(64), 1f));
-        root.addView(bottom);
+        crashNote = LauncherUi.text(this, "");
+        crashNote.setTextColor(0xFFFFB4AB);
+        crashNote.setPadding(dp(14), dp(12), dp(14), dp(12));
+        crashNote.setBackground(roundRect(0xFF351D23, dp(14)));
+        crashNote.setOnClickListener(v -> showLogs());
+        content.addView(crashNote, sectionMargin());
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        TextView actionTitle = LauncherUi.heading(this, "Find your next mod");
+        actionTitle.setPadding(0, dp(4), 0, dp(10));
+        actions.addView(actionTitle);
+        actions.addView(LauncherUi.button(this, "Browse GameBanana", v ->
+                startActivityForResult(new Intent(this, ModBrowserActivity.class), REQ_BROWSE), true));
+        actions.addView(LauncherUi.button(this, "Add from device", v -> addMod(), false));
+        content.addView(actions, sectionMargin());
+
+        LinearLayout downloadCard = LauncherUi.card(this);
+        LinearLayout downloadHeader = new LinearLayout(this);
+        downloadHeader.setGravity(Gravity.CENTER_VERTICAL);
+        downloadHeader.addView(LauncherUi.heading(this, "Your downloads"), new LinearLayout.LayoutParams(0, -2, 1f));
+        downloadCard.addView(downloadHeader);
+        downloadsSummary = LauncherUi.muted(this, "");
+        downloadsSummary.setPadding(0, dp(4), 0, 0);
+        downloadCard.addView(downloadsSummary);
+        TextView downloadHint = LauncherUi.muted(this, "Transfers continue in the background. Files stay here until you remove them.");
+        downloadHint.setPadding(0, dp(5), 0, dp(10));
+        downloadCard.addView(downloadHint);
+        downloadCard.addView(LauncherUi.button(this, "Open downloads", v ->
+                startActivityForResult(new Intent(this, DownloadsActivity.class), REQ_DOWNLOADS), false));
+        content.addView(downloadCard, sectionMargin());
+
+        modsSection = new LinearLayout(this);
+        modsSection.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout modsHeading = new LinearLayout(this);
+        modsHeading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView modsTitle = LauncherUi.heading(this, "Installed mods");
+        modsHeading.addView(modsTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        modsSummary = LauncherUi.muted(this, "");
+        modsHeading.addView(modsSummary);
+        modsSection.setPadding(0, dp(4), 0, 0);
+        modsSection.addView(modsHeading);
+        modList = new LinearLayout(this);
+        modList.setOrientation(LinearLayout.VERTICAL);
+        modsSection.addView(modList);
+        content.addView(modsSection, sectionMargin());
+
+        TextView toolsTitle = LauncherUi.heading(this, "More");
+        toolsTitle.setPadding(0, dp(4), 0, dp(9));
+        content.addView(toolsTitle);
+        LinearLayout tools = new LinearLayout(this);
+        tools.addView(LauncherUi.button(this, "Game files", v -> gameFiles(), false), weight());
+        Button saves = LauncherUi.button(this, "Saves", v -> startActivity(new Intent(this, SavesActivity.class)), false);
+        LinearLayout.LayoutParams savesParams = weight();
+        savesParams.leftMargin = dp(8);
+        tools.addView(saves, savesParams);
+        content.addView(tools, sectionMargin());
+        content.addView(LauncherUi.button(this, "Restore original game files", v -> restore(), false), sectionMargin());
+
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setPadding(dp(10), dp(7), dp(10), dp(7));
+        navigation.setBackgroundColor(0xFF111B27);
+        navigation.addView(LauncherUi.button(this, "Home", v -> mainScroll.smoothScrollTo(0, 0), true), weight());
+        navigation.addView(LauncherUi.button(this, "Mods", v -> mainScroll.smoothScrollTo(0, modsSection.getTop()), false), weight());
+        navigation.addView(LauncherUi.button(this, "Downloads", v ->
+                startActivityForResult(new Intent(this, DownloadsActivity.class), REQ_DOWNLOADS), false), weight());
+        navigation.addView(LauncherUi.button(this, "Settings", v -> settings(), false), weight());
+        root.addView(navigation);
 
         mainContent = root;
         setContentView(root);
@@ -127,6 +196,13 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        ui.removeCallbacks(downloadRefresh);
+        ui.post(downloadRefresh);
+    }
+
+    @Override protected void onPause() {
+        ui.removeCallbacks(downloadRefresh);
+        super.onPause();
     }
 
     // ---------------------------------------------------------------- list
@@ -159,19 +235,21 @@ public class LauncherActivity extends Activity {
 
         modList.removeAllViews();
         List<Mod> mods = Mod.list(this);
+        modsSummary.setText(mods.size() + (mods.size() == 1 ? " mod" : " mods"));
+        refreshDownloadSummary();
         if (mods.isEmpty()) {
             TextView t = new TextView(this);
             t.setText("No mods yet. Add a ZIP, RAR, or 7z archive or an .xdelta patch, or browse GameBanana.");
-            t.setTextColor(0xFFB8C3D8);
+            t.setTextColor(LauncherUi.MUTED);
             t.setPadding(dp(14), dp(18), dp(14), dp(18));
-            t.setBackground(roundRect(0xFF1D2432, dp(12)));
+            t.setBackground(roundRect(LauncherUi.SURFACE, dp(14)));
             modList.addView(t);
         }
         for (final Mod m : mods) {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(8), dp(7), dp(6), dp(7));
-            row.setBackground(roundRect(0xFF1D2432, dp(12)));
+            row.setBackground(roundRect(LauncherUi.SURFACE, dp(14)));
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowParams.bottomMargin = dp(7);
             if (m.icon().isFile()) {
@@ -191,13 +269,13 @@ public class LauncherActivity extends Activity {
             mid.setOrientation(LinearLayout.VERTICAL);
             CheckBox cb = new CheckBox(this);
             cb.setText(m.name);
-            cb.setTextColor(0xFFF4F6FF);
+            cb.setTextColor(LauncherUi.TEXT);
             cb.setChecked(m.enabled);
             cb.setOnCheckedChangeListener((v, on) -> m.setEnabled(this, on));
             mid.addView(cb);
             TextView info = new TextView(this);
             info.setTextSize(11);
-            info.setTextColor(0xFFB8C3D8);
+            info.setTextColor(LauncherUi.MUTED);
             info.setText(infoLine(m));
             info.setPadding(dp(32), 0, 0, 0);
             info.setOnClickListener(v -> details(m));
@@ -206,6 +284,21 @@ public class LauncherActivity extends Activity {
             row.addView(btn("i", v -> details(m)));
             modList.addView(row, rowParams);
         }
+    }
+
+    private void refreshDownloadSummary() {
+        if (downloadsSummary == null) return;
+        int active = 0, paused = 0, ready = 0, failed = 0;
+        for (DownloadStore.Entry entry : DownloadStore.list(this)) {
+            if (entry.state == DownloadStore.RUNNING) active++;
+            else if (entry.state == DownloadStore.PAUSED) paused++;
+            else if (entry.state == DownloadStore.READY) ready++;
+            else if (entry.state == DownloadStore.FAILED) failed++;
+        }
+        int total = active + paused + ready + failed;
+        downloadsSummary.setText(total == 0 ? "No downloads yet"
+                : active + " downloading · " + paused + " paused · " + ready + " ready"
+                + (failed == 0 ? "" : " · " + failed + " failed"));
     }
 
     private String infoLine(Mod m) {
@@ -254,6 +347,18 @@ public class LauncherActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null) return;
+        if (req == REQ_DOWNLOADS || req == REQ_BROWSE) {
+            String path = data.getStringExtra("zip");
+            if (path == null) return;
+            File file = new File(path);
+            String name = data.getStringExtra("name");
+            String title = data.getStringExtra("modTitle");
+            setBusy(true);
+            status.setText("Looking inside " + (name == null ? file.getName() : name) + "...");
+            new Thread(() -> handleIncoming(file, name == null ? file.getName() : name, false,
+                    title == null ? "" : title.trim())).start();
+            return;
+        }
         if (req == REQ_DETAILS) {
             refresh();
             String action = data.getStringExtra("action");
@@ -284,18 +389,6 @@ public class LauncherActivity extends Activity {
                     ui.post(() -> { setBusy(false); status.setText("Could not read that file: " + e.getMessage()); });
                 }
             }).start();
-        } else if (req == REQ_BROWSE) {
-            String path = data.getStringExtra("zip");
-            String name = data.getStringExtra("name");
-            String modTitle = data.getStringExtra("modTitle");
-            if (path != null) {
-                final File f = new File(path);
-                final String n = name == null ? f.getName() : name;
-                final String title = modTitle == null ? "" : modTitle.trim();
-                setBusy(true);
-                status.setText("Looking inside " + n + "...");
-                new Thread(() -> handleIncoming(f, n, true, title)).start();
-            }
         } else if (req == REQ_DATAWIN && data.getData() != null) {
             final Uri u = data.getData();
             final int ch = pendingChapter;
@@ -780,6 +873,13 @@ public class LauncherActivity extends Activity {
 
     private LinearLayout.LayoutParams weight() {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private LinearLayout.LayoutParams sectionMargin() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(18);
+        return lp;
     }
 
     private android.graphics.drawable.GradientDrawable roundRect(int color, int radius) {

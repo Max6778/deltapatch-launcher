@@ -96,9 +96,19 @@ def patch_manifest(dec: pathlib.Path, new_pkg: str) -> None:
         add(LAUNCHER_CLASS, True)
     for extra in ("com.deltapatch.launcher.SavesActivity", "com.deltapatch.launcher.SaveEditorActivity",
                   "com.deltapatch.launcher.ModBrowserActivity", "com.deltapatch.launcher.ModDetailsActivity",
-                  "com.deltapatch.launcher.SettingsActivity", "com.deltapatch.launcher.LogsActivity"):
+                  "com.deltapatch.launcher.SettingsActivity", "com.deltapatch.launcher.LogsActivity",
+                  "com.deltapatch.launcher.DownloadsActivity"):
         if extra not in names:
             add(extra, False)
+
+    receiver_name = "com.deltapatch.launcher.DownloadCompleteReceiver"
+    receiver_names = {r.get(A + "name") for r in app.findall("receiver")}
+    if receiver_name not in receiver_names:
+        receiver = ET.SubElement(app, "receiver")
+        receiver.set(A + "name", receiver_name)
+        receiver.set(A + "exported", "false")
+        intent_filter = ET.SubElement(receiver, "intent-filter")
+        ET.SubElement(intent_filter, "action").set(A + "name", "android.intent.action.DOWNLOAD_COMPLETE")
 
     # the GameBanana browser needs the internet
     have = {el.get(A + "name") for el in root.findall("uses-permission")}

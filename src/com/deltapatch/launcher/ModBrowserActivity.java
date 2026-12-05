@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.app.AlertDialog;
-import android.content.res.ColorStateList;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,11 +18,8 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -34,7 +30,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 import android.util.LruCache;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -50,6 +45,12 @@ public class ModBrowserActivity extends Activity {
     private static final String[] SORTS = {"default", "new", "updated"};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable downloadLabelRefresh = new Runnable() {
+        @Override public void run() {
+            refreshDownloadButton();
+            if (!isFinishing() && !isDestroyed()) ui.postDelayed(this, 3000);
+        }
+    };
     private final ExecutorService imageWorker = Executors.newSingleThreadExecutor();
     private final LruCache<String, Bitmap> previewCache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
@@ -57,29 +58,25 @@ public class ModBrowserActivity extends Activity {
     private LinearLayout root;
     private LinearLayout list;
     private TextView status;
-    private ProgressBar bar;
-    private Button more, sortBtn, cancel;
+    private Button more, sortBtn, downloadsButton;
     private EditText search;
     private final List<JSONObject> all = new ArrayList<>();
     private int page = 0, sortIdx = 0, pageRequestId = 0;
     private boolean complete, loading;
     private String query = "";
-    private volatile AtomicBoolean downloadCancel;
     private boolean detailsShown;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        LauncherUi.applyWindow(this);
         int p = dp(12);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(p, p, p, p);
-        root.setBackgroundColor(0xFF10131B);
+        root.setBackgroundColor(LauncherUi.BG);
 
-        TextView title = new TextView(this);
-        title.setText("GameBanana: DELTARUNE mods");
-        title.setTextSize(24);
-        title.setTextColor(0xFFF4F6FF);
+        TextView title = LauncherUi.title(this, "GameBanana mods");
         title.setPadding(0, dp(4), 0, dp(10));
         root.addView(title);
 
@@ -87,10 +84,10 @@ public class ModBrowserActivity extends Activity {
         search = new EditText(this);
         search.setHint("Search mods");
         search.setSingleLine(true);
-        search.setTextColor(0xFFF4F6FF);
-        search.setHintTextColor(0xFF9BA8BF);
+        search.setTextColor(LauncherUi.TEXT);
+        search.setHintTextColor(LauncherUi.MUTED);
         search.setPadding(dp(12), dp(2), dp(12), dp(2));
-        search.setBackground(roundRect(0xFF1D2432, dp(12)));
+        search.setBackground(roundRect(LauncherUi.SURFACE, dp(12)));
         search.setInputType(InputType.TYPE_CLASS_TEXT);
         row.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(btn("Search", v -> { query = search.getText().toString().trim(); render(); }));
@@ -107,6 +104,10 @@ public class ModBrowserActivity extends Activity {
         row2.addView(btn("Open in browser", v -> openSite()), weight());
         root.addView(row2);
 
+        downloadsButton = LauncherUi.button(this, "Downloads", v ->
+                startActivityForResult(new Intent(this, DownloadsActivity.class), 41), false);
+        root.addView(downloadsButton);
+
         ScrollView sv = new ScrollView(this);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -120,19 +121,40 @@ public class ModBrowserActivity extends Activity {
         status.setTextColor(0xFFB8C3D8);
         status.setPadding(dp(2), dp(8), dp(2), dp(4));
         root.addView(status);
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(1000);
-        root.addView(bar);
-        cancel = btn("Cancel download", v -> {
-            AtomicBoolean token = downloadCancel;
-            if (token != null) token.set(true);
-            cancel.setEnabled(false);
-            status.setText("Cancelling download...");
-        });
-        cancel.setVisibility(View.GONE);
-        root.addView(cancel);
         setContentView(root);
         reload();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 41 && resultCode == RESULT_OK && data != null) {
+            setResult(RESULT_OK, data);
+            finish();
+        } else {
+            refreshDownloadButton();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        ui.removeCallbacks(downloadLabelRefresh);
+        ui.post(downloadLabelRefresh);
+    }
+
+    @Override protected void onPause() {
+        ui.removeCallbacks(downloadLabelRefresh);
+        super.onPause();
+    }
+
+    private void refreshDownloadButton() {
+        if (downloadsButton == null) return;
+        int active = 0, paused = 0, ready = 0;
+        for (DownloadStore.Entry entry : DownloadStore.list(this)) {
+            if (entry.state == DownloadStore.RUNNING) active++;
+            else if (entry.state == DownloadStore.PAUSED) paused++;
+            else if (entry.state == DownloadStore.READY) ready++;
+        }
+        downloadsButton.setText(active + paused + ready == 0 ? "Downloads" : "Downloads  ·  " + (active + paused + ready));
     }
 
     // ---------------------------------------------------------------- network
@@ -273,10 +295,10 @@ public class ModBrowserActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(dp(9), dp(9), dp(9), dp(9));
-            card.setBackground(roundRect(0xFF1D2432, dp(14)));
+            card.setBackground(roundRect(LauncherUi.SURFACE, dp(14)));
             ImageView preview = new ImageView(this);
             preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            preview.setBackgroundColor(0xFF30394A);
+            preview.setBackgroundColor(LauncherUi.SURFACE_RAISED);
             card.addView(preview, new LinearLayout.LayoutParams(dp(118), dp(74)));
             loadPreview(preview, previewUrl(rec), 480);
 
@@ -287,7 +309,7 @@ public class ModBrowserActivity extends Activity {
             card.addView(info, infoParams);
             TextView t = new TextView(this);
             t.setText(name);
-            t.setTextColor(0xFFF4F6FF);
+            t.setTextColor(LauncherUi.TEXT);
             t.setTextSize(15);
             t.setMaxLines(2);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -298,7 +320,7 @@ public class ModBrowserActivity extends Activity {
             if (rec.has("_nLikeCount")) sb.append(sb.length() > 0 ? "  ·  " : "").append(rec.optInt("_nLikeCount")).append(" likes");
             TextView meta = new TextView(this);
             meta.setText(sb.length() == 0 ? "View screenshots and files" : sb.toString());
-            meta.setTextColor(0xFFB8C3D8);
+            meta.setTextColor(LauncherUi.MUTED);
             meta.setTextSize(11);
             meta.setPadding(0, dp(5), 0, 0);
             info.addView(meta);
@@ -398,10 +420,10 @@ public class ModBrowserActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(16), dp(6), dp(16), dp(8));
-        content.setBackgroundColor(0xFF151A24);
+            content.setBackgroundColor(LauncherUi.SURFACE);
         if (msg.length() > 0) {
             TextView metadata = new TextView(this); metadata.setText(msg.toString());
-            metadata.setTextColor(0xFFB8C3D8); metadata.setTextSize(12);
+            metadata.setTextColor(LauncherUi.MUTED); metadata.setTextSize(12);
             content.addView(metadata);
         }
         JSONObject media = o.optJSONObject("_aPreviewMedia");
@@ -421,7 +443,7 @@ public class ModBrowserActivity extends Activity {
                 final String imageUrl = base + "/" + file;
                 ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setBackgroundColor(0xFF30394A);
+                iv.setBackgroundColor(LauncherUi.SURFACE_RAISED);
                 LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(244), dp(138));
                 ip.rightMargin = dp(8);
                 strip.addView(iv, ip);
@@ -434,19 +456,19 @@ public class ModBrowserActivity extends Activity {
             content.addView(gallery);
         } else {
             TextView noPreview = new TextView(this); noPreview.setText("No preview images provided.");
-            noPreview.setTextColor(0xFF9BA8BF); noPreview.setPadding(0, dp(12), 0, dp(12));
+            noPreview.setTextColor(LauncherUi.MUTED); noPreview.setPadding(0, dp(12), 0, dp(12));
             content.addView(noPreview);
         }
         if (!d.isEmpty()) {
             TextView description = new TextView(this); description.setText(d);
-            description.setTextColor(0xFFE0E5EF); description.setTextSize(14);
+            description.setTextColor(LauncherUi.TEXT); description.setTextSize(14);
             description.setPadding(0, 0, 0, dp(8)); content.addView(description);
         }
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(14), dp(14), dp(14), dp(12));
-        page.setBackgroundColor(0xFF10131B);
+        page.setBackgroundColor(LauncherUi.BG);
         page.addView(LauncherUi.title(this, name));
         page.addView(LauncherUi.muted(this, "GAMEBANANA MOD"));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -455,7 +477,7 @@ public class ModBrowserActivity extends Activity {
         if (files == null || files.length() == 0) {
             TextView unavailable = new TextView(this);
             unavailable.setText("This mod has no downloadable file here.");
-            unavailable.setTextColor(0xFFB8C3D8);
+            unavailable.setTextColor(LauncherUi.MUTED);
             unavailable.setPadding(0, dp(12), 0, dp(12));
             content.addView(unavailable);
             page.addView(btn("Back to mods", v -> backToList()));
@@ -490,7 +512,7 @@ public class ModBrowserActivity extends Activity {
         ImageView image = new ImageView(this);
         image.setAdjustViewBounds(true);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setBackgroundColor(0xFF10131B);
+        image.setBackgroundColor(LauncherUi.BG);
         loadPreview(image, url, 1800);
         new AlertDialog.Builder(this).setView(image).setPositiveButton("Close", null).show();
     }
@@ -522,94 +544,13 @@ public class ModBrowserActivity extends Activity {
     }
 
     private void download(final String modName, final String fname, final String url, final long expected) {
-        if (downloadCancel != null) {
-            status.setText("A download is already running. Cancel it before starting another.");
-            return;
+        try {
+            DownloadStore.enqueue(this, modName, fname, url, expected);
+            status.setText("Added " + fname + " to Downloads. It will keep downloading if you leave this screen.");
+            refreshDownloadButton();
+        } catch (Exception e) {
+            status.setText("Could not start the download: " + e.getMessage());
         }
-        final AtomicBoolean token = new AtomicBoolean(false);
-        downloadCancel = token;
-        cancel.setEnabled(true);
-        cancel.setVisibility(View.VISIBLE);
-        bar.setProgress(0);
-        status.setText("Downloading " + fname + "...");
-        File downloadDir = Store.dir(this, "downloads");
-        String safeName = fname.replaceAll("[\\/:*?\"<>|]", "_");
-        int suffix = 2;
-        File target = new File(downloadDir, safeName);
-        int dot = safeName.lastIndexOf('.');
-        String stem = dot > 0 ? safeName.substring(0, dot) : safeName;
-        String ext = dot > 0 ? safeName.substring(dot) : "";
-        while (target.exists()) target = new File(downloadDir, stem + " (" + suffix++ + ")" + ext);
-        final File out = target;
-        new Thread(() -> {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(30000);
-                c.setRequestProperty("User-Agent", "DeltaPatchLauncher/1.0 (Android)");
-                int code = c.getResponseCode();
-                if (code >= 400) throw new IOException("GameBanana answered HTTP " + code);
-                long total = c.getContentLength() > 0 ? c.getContentLength() : expected;
-                long got = 0;
-                try (InputStream in = c.getInputStream(); FileOutputStream os = new FileOutputStream(out)) {
-                    byte[] buf = new byte[1 << 16];
-                    int n;
-                    long lastUi = 0;
-                    while ((n = in.read(buf)) > 0) {
-                        if (token.get()) throw new IOException("Cancelled");
-                        os.write(buf, 0, n);
-                        got += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastUi > 250) {
-                            lastUi = now;
-                            final long g = got, tt = total;
-                            ui.post(() -> {
-                                if (downloadCancel != token) return;
-                                if (tt > 0) bar.setProgress((int) Math.min(1000L, g * 1000 / tt));
-                                status.setText(tt > 0
-                                        ? "Downloading " + fname + ": " + Store.human(g) + " of " + Store.human(tt)
-                                        : "Downloading " + fname + ": " + Store.human(g));
-                            });
-                        }
-                    }
-                }
-                String lower = fname.toLowerCase(Locale.ROOT);
-                boolean archive = lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z");
-                boolean valid = archive ? ModArchive.detect(out) != null : startsWithVcdiff(out);
-                if (!valid) throw new IOException("The download does not match its file type.");
-                final String path = out.getAbsolutePath();
-                ui.post(() -> {
-                    if (downloadCancel != token) return;
-                    downloadCancel = null;
-                    cancel.setVisibility(View.GONE);
-                    Intent r = new Intent();
-                    r.putExtra("zip", path);
-                    r.putExtra("name", fname);
-                    r.putExtra("modTitle", modName);
-                    setResult(RESULT_OK, r);
-                    finish();
-                });
-            } catch (final Exception e) {
-                out.delete();
-                ui.post(() -> {
-                    if (downloadCancel != token) return;
-                    downloadCancel = null;
-                    cancel.setVisibility(View.GONE);
-                    cancel.setEnabled(true);
-                    bar.setProgress(0);
-                    status.setText("Download failed: " + e.getMessage());
-                });
-            } finally {
-                if (c != null) c.disconnect();
-            }
-        }).start();
-    }
-
-    private static boolean startsWithVcdiff(File f) {
-        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
-            return in.read() == 0xD6 && in.read() == 0xC3 && in.read() == 0xC4;
-        } catch (IOException e) { return false; }
     }
 
     // ---------------------------------------------------------------- helpers
@@ -622,11 +563,7 @@ public class ModBrowserActivity extends Activity {
     private Button btn(String t, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(t);
-        b.setTextColor(0xFFE9EDF7);
-        b.setBackgroundTintList(ColorStateList.valueOf(0xFF28344A));
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        return b;
+        return LauncherUi.button(this, t, l, false);
     }
 
     private LinearLayout.LayoutParams weight() {
@@ -638,9 +575,6 @@ public class ModBrowserActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        AtomicBoolean token = downloadCancel;
-        if (token != null) token.set(true);
-        downloadCancel = null;
         imageWorker.shutdownNow();
         super.onDestroy();
     }
