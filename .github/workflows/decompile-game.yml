@@ -3,12 +3,14 @@ name: Decompile GameMaker game (full UTMT project)
 on:
   workflow_dispatch:
     inputs:
-      game_path:
-        description: "Path in this repo to the game (.zip, .apk, or data.win/game.droid/game.unx/game.ios)"
-        required: false
-        default: "game.zip"
+      release_tag:
+        description: "Release tag in this repo that holds the game (example: game-files)"
+        required: true
+      asset_name:
+        description: "File name of the game inside that release (example: game.zip)"
+        required: true
       game_url:
-        description: "OR a direct download link to the game (.zip/.apk/data.win). Overrides game_path if set"
+        description: "OPTIONAL direct link instead of a release. Overrides the release if set"
         required: false
         default: ""
       project_name:
@@ -24,7 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      GAME_PATH: ${{ inputs.game_path }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      ASSET_NAME: ${{ inputs.asset_name }}
+      GH_TOKEN: ${{ github.token }}
       GAME_URL: ${{ inputs.game_url }}
       PROJECT_NAME: ${{ inputs.project_name }}
 
@@ -54,7 +58,8 @@ jobs:
             curl -L -o game_in/download "$GAME_URL"
             SRC=game_in/download
           else
-            SRC="$GAME_PATH"
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET_NAME" --dir game_in
+            SRC="game_in/$ASSET_NAME"
           fi
           test -e "$SRC" || { echo "Game file not found: $SRC"; exit 1; }
           if unzip -tq "$SRC" >/dev/null 2>&1; then
