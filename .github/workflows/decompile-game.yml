@@ -1,113 +1,172 @@
-name: Decompile a game file (optionally with a mod patch applied)
+name: Decompile GameMaker game (full UTMT project)
 
-# Takes a game data file (for example chapter3.win), optionally applies a .xdelta mod patch to it,
-# decompiles all code to GML text, and lets you search it. Run it in a PRIVATE repo only.
-#
-# Both files must be assets of one release in this repo (same way as the other workflows).
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: "Release tag that holds the game file (and the patch)"
-        required: true
-        default: "decompile-input"
-      game_file:
-        description: "Game data file in that release (chapter3.win, data.win or game.droid)"
-        required: true
-        default: "chapter3.win"
-      patch_name:
-        description: "Optional .xdelta mod patch to apply first (leave empty for none)"
+      game_path:
+        description: "Path in this repo to the game (.zip, .apk, or data.win/game.droid/game.unx/game.ios)"
+        required: false
+        default: "game.zip"
+      game_url:
+        description: "OR a direct download link to the game (.zip/.apk/data.win). Overrides game_path if set"
         required: false
         default: ""
-      search:
-        description: "Optional search (regular expression) shown in the run summary, e.g. kaizoknight|file_exists"
+      project_name:
+        description: "Name for the exported project"
         required: false
-        default: ""
+        default: "DecompiledGame"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   decompile:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 120
     env:
-      GH_TOKEN: ${{ github.token }}
+      GAME_PATH: ${{ inputs.game_path }}
+      GAME_URL: ${{ inputs.game_url }}
+      PROJECT_NAME: ${{ inputs.project_name }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out repo
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: '10.0.x'
 
-      - name: Download the game file
+      # The CLI release does not have the project exporter, so we build
+      # the CLI from the UndertaleModTool source (same code as your zip).
+      - name: Download and build UndertaleModTool CLI
         run: |
-          mkdir -p in out
-          gh release download "${{ inputs.release_tag }}" -R "${{ github.repository }}" -p "${{ inputs.game_file }}" -O in/game.bin
-          ls -la in
+          curl -L -o utmt-src.zip https://github.com/UnderminersTeam/UndertaleModTool/archive/refs/heads/master.zip
+          unzip -q utmt-src.zip
+          cd UndertaleModTool-master
+          dotnet publish UndertaleModCli/UndertaleModCli.csproj -c Release -r linux-x64 --self-contained false -o "$GITHUB_WORKSPACE/cli"
+          ls "$GITHUB_WORKSPACE/cli" | head -20
 
-      - name: Apply the patch (optional)
-        if: ${{ inputs.patch_name != '' }}
+      - name: Get the game files
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q xdelta3
-          gh release download "${{ inputs.release_tag }}" -R "${{ github.repository }}" -p "${{ inputs.patch_name }}" -O in/patch.xdelta
-          if ! xdelta3 -d -f -B 134217728 -s in/game.bin in/patch.xdelta in/patched.bin; then
-            echo "::warning::Checksum or window problem - retrying without the checksum check"
-            xdelta3 -d -f -n -B 134217728 -s in/game.bin in/patch.xdelta in/patched.bin
+          mkdir -p game_in
+          if [ -n "$GAME_URL" ]; then
+            curl -L -o game_in/download "$GAME_URL"
+            SRC=game_in/download
+          else
+            SRC="$GAME_PATH"
           fi
-          mv in/patched.bin in/game.bin
-          ls -la in
-
-      - name: Build UndertaleModCli
-        run: |
-          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/UnderminersTeam/UndertaleModTool utmt
-          cd utmt
-          dotnet publish UndertaleModCli -c Release --no-self-contained -o "$GITHUB_WORKSPACE/cli"
-
-      - name: Decompile
-        run: |
-          export UTMT_OUT="$GITHUB_WORKSPACE/out/code"
-          if ! dotnet cli/UndertaleModCli.dll load in/game.bin -s scripts/ExportCode.csx; then
-            echo "::error::CLI call failed - printing its help"
-            dotnet cli/UndertaleModCli.dll --help || true
-            exit 1
+          test -e "$SRC" || { echo "Game file not found: $SRC"; exit 1; }
+          if unzip -tq "$SRC" >/dev/null 2>&1; then
+            echo "Archive detected, extracting"
+            unzip -q -o "$SRC" -d game_in/extracted || true
+          else
+            mkdir -p game_in/extracted
+            cp "$SRC" game_in/extracted/
           fi
-          echo "scripts: $(ls out/code | wc -l)"
+          # Find the GameMaker data file
+          DATA="$(find game_in/extracted -type f \( -iname 'data.win' -o -iname 'game.droid' -o -iname 'game.unx' -o -iname 'game.ios' \) -print | head -n 1)"
+          if [ -z "$DATA" ]; then
+            # a single file given directly: use it
+            DATA="$(find game_in/extracted -maxdepth 1 -type f | head -n 1)"
+          fi
+          test -n "$DATA" || { echo "No data file found"; exit 1; }
+          echo "Using data file: $DATA"
+          echo "DATA_FILE=$DATA" >> "$GITHUB_ENV"
 
-      - name: Search and summary
+      - name: Write export script
         run: |
-          cd out
+          cat > ExportFullProject.csx <<'EOF'
+          // Exports EVERYTHING in the data file as a UndertaleModTool project
+          // (objects, rooms, sprites, sounds, fonts, shaders, scripts, code, paths, sequences...)
+          using System;
+          using System.IO;
+          using System.Collections.Generic;
+          using UndertaleModLib.Models;
+          using UndertaleModLib.Project;
+
+          string outDir = Environment.GetEnvironmentVariable("PROJECT_OUT");
+          string name = Environment.GetEnvironmentVariable("PROJECT_NAME") ?? "DecompiledGame";
+          if (string.IsNullOrEmpty(outDir)) throw new Exception("PROJECT_OUT not set");
+          Directory.CreateDirectory(outDir);
+
+          ProjectContext project = new(Data, FilePath, FilePath, Path.Combine(outDir, "project.json"), name);
+          int total = 0;
+
+          void Mark<T>(string label, IEnumerable<T> list) where T : IProjectAsset
           {
-            echo "## Decompiled ${{ inputs.game_file }} ${{ inputs.patch_name != '' && format('+ {0}', inputs.patch_name) || '' }}"
-            echo "- Code entries: $(ls code | wc -l)"
-            echo "- Failed to decompile: $(grep -l 'DECOMPILE FAILED' code/* 2>/dev/null | wc -l)"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          SEARCH='${{ inputs.search }}'
-          if [ -n "$SEARCH" ]; then
-            grep -rnE "$SEARCH" code > search_results.txt || true
-            {
-              echo
-              echo "### Search: \`$SEARCH\` ($(wc -l < search_results.txt) lines)"
-              echo '```'
-              head -150 search_results.txt | cut -c1-220
-              echo '```'
-            } | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          zip -qr decompiled_code.zip code
+              int n = 0;
+              if (list != null)
+                  foreach (T a in list)
+                      if (a != null && project.MarkAssetForExport(a)) n++;
+              Console.WriteLine($"Marked {n,6} {label}");
+              total += n;
+          }
 
-      - name: Also attach to the private release
+          Mark("sprites", Data.Sprites);
+          Mark("backgrounds/tilesets", Data.Backgrounds);
+          Mark("sounds", Data.Sounds);
+          Mark("fonts", Data.Fonts);
+          Mark("paths", Data.Paths);
+          Mark("shaders", Data.Shaders);
+          Mark("objects", Data.GameObjects);
+          Mark("rooms", Data.Rooms);
+          Mark("scripts", Data.Scripts);
+          Mark("code entries", Data.Code);
+          Mark("sequences", Data.Sequences);
+          Mark("animation curves", Data.AnimationCurves);
+
+          Console.WriteLine($"Exporting {total} assets to {outDir} ...");
+          project.Export(true);
+          Console.WriteLine("Project export finished.");
+          EOF
+
+      - name: Export full project (source-style folders)
         run: |
-          gh release upload "${{ inputs.release_tag }}" -R "${{ github.repository }}" \
-            out/decompiled_code.zip --clobber
+          mkdir -p package/project
+          export PROJECT_OUT="$GITHUB_WORKSPACE/package/project"
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load "$DATA_FILE" -s ExportFullProject.csx -v 2>&1 | tee export.log
+          test -f package/project/project.json
 
-      - name: Upload the results as an artifact (optional - skipped if your storage quota is full)
+      - name: Extra dumps (strings, texture pages, code backup)
         continue-on-error: true
+        run: |
+          mkdir -p package/dump
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" dump "$DATA_FILE" -o package/dump -c UMT_DUMP_ALL -s -t --sprites 2>&1 | tee dump.log
+
+      - name: Keep original data and the rest of the game files
+        run: |
+          mkdir -p package/original_data package/game_files
+          cp "$DATA_FILE" package/original_data/
+          DATA_DIR="$(dirname "$DATA_FILE")"
+          # runtime files next to the data file (audio groups, .ogg, datafiles, etc.)
+          rsync -a --exclude "$(basename "$DATA_FILE")" "$DATA_DIR"/ package/game_files/ || true
+          echo "$(basename "$DATA_FILE")" > package/original_data/DATA_FILE_NAME.txt
+
+      - name: Test rebuild (project -> data file)
+        continue-on-error: true
+        run: |
+          mkdir -p rebuilt
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" project build package/project/project.json \
+            -s "$DATA_FILE" -d "$GITHUB_WORKSPACE/rebuilt/$(basename "$DATA_FILE")" -v 2>&1 | tee rebuild.log
+          ls -lh rebuilt
+
+      - name: Show result summary
+        run: |
+          echo "=== Project folders ==="
+          ls package/project
+          for d in package/project/*/; do echo "$d: $(find "$d" -type f | wc -l) files"; done
+          du -sh package/*
+
+      - name: Upload result
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: decompiled-game
           path: |
-            out/decompiled_code.zip
-            out/search_results.txt
-          compression-level: 0
-          if-no-files-found: ignore
+            package/
+            export.log
+            dump.log
+            rebuild.log
+          if-no-files-found: warn
+          compression-level: 6
