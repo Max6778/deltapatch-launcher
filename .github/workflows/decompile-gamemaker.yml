@@ -1,0 +1,177 @@
+name: Decompile GameMaker game (full UTMT project)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag in this repo that holds the game (example: game-files)"
+        required: true
+      asset_name:
+        description: "File name of the game inside that release (example: game.zip)"
+        required: true
+      game_url:
+        description: "OPTIONAL direct link instead of a release. Overrides the release if set"
+        required: false
+        default: ""
+      project_name:
+        description: "Name for the exported project"
+        required: false
+        default: "DecompiledGame"
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      ASSET_NAME: ${{ inputs.asset_name }}
+      GH_TOKEN: ${{ github.token }}
+      GAME_URL: ${{ inputs.game_url }}
+      PROJECT_NAME: ${{ inputs.project_name }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # The CLI release does not have the project exporter, so we build
+      # the CLI from the UndertaleModTool source (same code as your zip).
+      - name: Download and build UndertaleModTool CLI
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/UnderminersTeam/UndertaleModTool.git UndertaleModTool-master
+          test -f UndertaleModTool-master/Underanalyzer/Underanalyzer/Underanalyzer.csproj
+          cd UndertaleModTool-master
+          dotnet publish UndertaleModCli/UndertaleModCli.csproj -c Release -r linux-x64 --self-contained false -o "$GITHUB_WORKSPACE/cli"
+          ls "$GITHUB_WORKSPACE/cli" | head -20
+
+      - name: Get the game files
+        run: |
+          mkdir -p game_in
+          if [ -n "$GAME_URL" ]; then
+            curl -L -o game_in/download "$GAME_URL"
+            SRC=game_in/download
+          else
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET_NAME" --dir game_in
+            SRC="game_in/$ASSET_NAME"
+          fi
+          test -e "$SRC" || { echo "Game file not found: $SRC"; exit 1; }
+          if unzip -tq "$SRC" >/dev/null 2>&1; then
+            echo "Archive detected, extracting"
+            unzip -q -o "$SRC" -d game_in/extracted || true
+          else
+            mkdir -p game_in/extracted
+            cp "$SRC" game_in/extracted/
+          fi
+          # Find the GameMaker data file
+          DATA="$(find game_in/extracted -type f \( -iname 'data.win' -o -iname 'game.droid' -o -iname 'game.unx' -o -iname 'game.ios' \) -print | head -n 1)"
+          if [ -z "$DATA" ]; then
+            # a single file given directly: use it
+            DATA="$(find game_in/extracted -maxdepth 1 -type f | head -n 1)"
+          fi
+          test -n "$DATA" || { echo "No data file found"; exit 1; }
+          echo "Using data file: $DATA"
+          echo "DATA_FILE=$DATA" >> "$GITHUB_ENV"
+
+      - name: Write export script
+        run: |
+          cat > ExportFullProject.csx <<'EOF'
+          // Exports EVERYTHING in the data file as a UndertaleModTool project
+          // (objects, rooms, sprites, sounds, fonts, shaders, scripts, code, paths, sequences...)
+          using System;
+          using System.IO;
+          using System.Collections.Generic;
+          using UndertaleModLib.Models;
+          using UndertaleModLib.Project;
+
+          string outDir = Environment.GetEnvironmentVariable("PROJECT_OUT");
+          string name = Environment.GetEnvironmentVariable("PROJECT_NAME") ?? "DecompiledGame";
+          if (string.IsNullOrEmpty(outDir)) throw new Exception("PROJECT_OUT not set");
+          Directory.CreateDirectory(outDir);
+
+          ProjectContext project = new(Data, FilePath, FilePath, Path.Combine(outDir, "project.json"), name);
+          int total = 0;
+
+          void Mark<T>(string label, IEnumerable<T> list) where T : IProjectAsset
+          {
+              int n = 0;
+              if (list != null)
+                  foreach (T a in list)
+                      if (a != null && project.MarkAssetForExport(a)) n++;
+              Console.WriteLine($"Marked {n,6} {label}");
+              total += n;
+          }
+
+          Mark("sprites", Data.Sprites);
+          Mark("backgrounds/tilesets", Data.Backgrounds);
+          Mark("sounds", Data.Sounds);
+          Mark("fonts", Data.Fonts);
+          Mark("paths", Data.Paths);
+          Mark("shaders", Data.Shaders);
+          Mark("objects", Data.GameObjects);
+          Mark("rooms", Data.Rooms);
+          Mark("scripts", Data.Scripts);
+          Mark("code entries", Data.Code);
+          Mark("sequences", Data.Sequences);
+          Mark("animation curves", Data.AnimationCurves);
+
+          Console.WriteLine($"Exporting {total} assets to {outDir} ...");
+          project.Export(true);
+          Console.WriteLine("Project export finished.");
+          EOF
+
+      - name: Export full project (source-style folders)
+        run: |
+          mkdir -p package/project
+          export PROJECT_OUT="$GITHUB_WORKSPACE/package/project"
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load "$DATA_FILE" -s ExportFullProject.csx -v 2>&1 | tee export.log
+          test -f package/project/project.json
+
+      - name: Extra dumps (strings, texture pages, code backup)
+        continue-on-error: true
+        run: |
+          mkdir -p package/dump
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" dump "$DATA_FILE" -o package/dump -c UMT_DUMP_ALL -s -t --sprites 2>&1 | tee dump.log
+
+      - name: Keep original data and the rest of the game files
+        run: |
+          mkdir -p package/original_data package/game_files
+          cp "$DATA_FILE" package/original_data/
+          DATA_DIR="$(dirname "$DATA_FILE")"
+          # runtime files next to the data file (audio groups, .ogg, datafiles, etc.)
+          rsync -a --exclude "$(basename "$DATA_FILE")" "$DATA_DIR"/ package/game_files/ || true
+          echo "$(basename "$DATA_FILE")" > package/original_data/DATA_FILE_NAME.txt
+
+      - name: Test rebuild (project -> data file)
+        continue-on-error: true
+        run: |
+          mkdir -p rebuilt
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" project build package/project/project.json \
+            -s "$DATA_FILE" -d "$GITHUB_WORKSPACE/rebuilt/$(basename "$DATA_FILE")" -v 2>&1 | tee rebuild.log
+          ls -lh rebuilt
+
+      - name: Show result summary
+        run: |
+          echo "=== Project folders ==="
+          ls package/project
+          for d in package/project/*/; do echo "$d: $(find "$d" -type f | wc -l) files"; done
+          du -sh package/*
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: decompiled-game
+          path: |
+            package/
+            export.log
+            dump.log
+            rebuild.log
+          if-no-files-found: warn
+          compression-level: 6
