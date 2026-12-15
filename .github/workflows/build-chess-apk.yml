@@ -93,17 +93,6 @@ jobs:
                       if (a != null) project.MarkAssetForExport(a);
           }
           Mark(Data.Sprites);
-          Mark(Data.Backgrounds);
-          Mark(Data.Sounds);
-          Mark(Data.Fonts);
-          Mark(Data.Paths);
-          Mark(Data.Shaders);
-          Mark(Data.GameObjects);
-          Mark(Data.Rooms);
-          Mark(Data.Scripts);
-          Mark(Data.Code);
-          Mark(Data.Sequences);
-          Mark(Data.AnimationCurves);
           project.Export(true);
           CSX
 
