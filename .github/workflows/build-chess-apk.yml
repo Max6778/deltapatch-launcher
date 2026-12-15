@@ -1,0 +1,155 @@
+name: Build chess mod APK (Android)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag that holds the original Undertale APK"
+        required: false
+        default: "base"
+      apktool_version:
+        description: "Apktool version to download"
+        required: false
+        default: "2.12.1"
+
+permissions:
+  contents: read
+
+# Repo layout:
+#   mod/package/project/...   sprite patch (from chess_boss_patch.zip)
+#   mod/ApplyChessMod.csx     code edits for game.droid
+#   mod/smali/SaveDir.smali   save folder + save seeding (Android side)
+#   mod/patch_apk.py          applies the smali patch
+#   mod/savefiles/            YOUR save files (file0, undertale.ini, ...), copied on first launch
+# The original APK must be attached to the GitHub release named in release_tag.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      APKTOOL_VERSION: ${{ inputs.apktool_version }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build UndertaleModTool CLI
+        run: |
+          curl -L -o utmt-src.zip https://github.com/UnderminersTeam/UndertaleModTool/archive/refs/heads/master.zip
+          unzip -q utmt-src.zip
+          cd UndertaleModTool-master
+          dotnet publish UndertaleModCli/UndertaleModCli.csproj -c Release -r linux-x64 --self-contained false -o "$GITHUB_WORKSPACE/cli"
+
+      - name: Download the APK from the release
+        run: |
+          mkdir -p work
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir work --clobber
+          ls -l work
+          APK="$(ls work/*.apk | head -n 1)"
+          mv "$APK" work/original.apk
+          ls -lh work/original.apk
+
+      - name: Download Apktool and decode the APK
+        run: |
+          curl -L -o apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar"
+          java -jar apktool.jar d -f -o work/apk work/original.apk
+          test -f work/apk/assets/game.droid
+          ls -lh work/apk/assets/game.droid
+
+      - name: Write export script
+        run: |
+          cat > ExportFullProject.csx <<'CSX'
+          using System;
+          using System.IO;
+          using System.Collections.Generic;
+          using UndertaleModLib.Models;
+          using UndertaleModLib.Project;
+
+          string outDir = Environment.GetEnvironmentVariable("PROJECT_OUT");
+          if (string.IsNullOrEmpty(outDir)) throw new Exception("PROJECT_OUT not set");
+          Directory.CreateDirectory(outDir);
+          ProjectContext project = new(Data, FilePath, FilePath, Path.Combine(outDir, "project.json"), "ChessMod");
+
+          void Mark<T>(IEnumerable<T> list) where T : IProjectAsset
+          {
+              if (list != null)
+                  foreach (T a in list)
+                      if (a != null) project.MarkAssetForExport(a);
+          }
+          Mark(Data.Sprites);
+          Mark(Data.Backgrounds);
+          Mark(Data.Sounds);
+          Mark(Data.Fonts);
+          Mark(Data.Paths);
+          Mark(Data.Shaders);
+          Mark(Data.GameObjects);
+          Mark(Data.Rooms);
+          Mark(Data.Scripts);
+          Mark(Data.Code);
+          Mark(Data.Sequences);
+          Mark(Data.AnimationCurves);
+          project.Export(true);
+          CSX
+
+      - name: Export project from the original game.droid
+        run: |
+          mkdir -p package/project
+          export PROJECT_OUT="$GITHUB_WORKSPACE/package/project"
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load work/apk/assets/game.droid -s ExportFullProject.csx -v
+          test -f package/project/project.json
+
+      - name: Apply the sprite patch
+        run: |
+          test -d mod/package/project || { echo "mod/package/project missing"; exit 1; }
+          cp -rf mod/package/project/. package/project/
+
+      - name: Build project and apply code edits
+        run: |
+          mkdir -p rebuilt
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" project build package/project/project.json \
+            -s work/apk/assets/game.droid -d rebuilt/stage1.droid -v
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load rebuilt/stage1.droid \
+            -s mod/ApplyChessMod.csx -o rebuilt/game_chess.droid -f -v
+          ls -lh rebuilt
+
+      - name: Patch the app (save folder, save files) and swap in game.droid
+        run: |
+          python3 mod/patch_apk.py work/apk mod
+          cp rebuilt/game_chess.droid work/apk/assets/game.droid
+
+      - name: Rebuild, align and sign the APK
+        run: |
+          set -e
+          java -jar apktool.jar b -o work/unsigned.apk work/apk
+          BT="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)"
+          "$BT/zipalign" -p -f 4 work/unsigned.apk work/aligned.apk
+          keytool -genkeypair -keystore work/chess.keystore -storepass android -keypass android \
+            -alias chess -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Chess Mod"
+          "$BT/apksigner" sign --ks work/chess.keystore --ks-pass pass:android --key-pass pass:android \
+            --out chess-omega-flowey.apk work/aligned.apk
+          "$BT/apksigner" verify chess-omega-flowey.apk
+          ls -lh chess-omega-flowey.apk
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chess-omega-flowey-apk
+          path: |
+            chess-omega-flowey.apk
+            rebuilt/game_chess.droid
+          if-no-files-found: warn
