@@ -1,0 +1,26 @@
+{
+  "$type": "Sprite",
+  "DataName": null,
+  "Width": 40,
+  "Height": 41,
+  "MarginLeft": 11,
+  "MarginRight": 30,
+  "MarginBottom": 32,
+  "MarginTop": 16,
+  "Transparent": false,
+  "Smooth": false,
+  "Preload": false,
+  "BBoxMode": 2,
+  "CollisionKind": "AxisAlignedRect",
+  "OriginX": 20,
+  "OriginY": 24,
+  "TextureCount": 1,
+  "MaskCount": 1,
+  "Extra": {
+    "ExtraVersion": 1,
+    "SpriteType": "Normal",
+    "PlaybackSpeed": 1,
+    "PlaybackSpeedType": "FramesPerGameFrame"
+  },
+  "Sequence": null
+}

@@ -61,17 +61,7 @@ jobs:
           mkdir -p work
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir work --clobber
           ls -l work
-          if [ -f work/UNDERTALE.2.0.apk ]; then
-            APK="work/UNDERTALE.2.0.apk"
-          elif [ -f work/base.apk ]; then
-            APK="work/base.apk"
-          elif [ "$(find work -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 1 ]; then
-            APK="$(find work -maxdepth 1 -type f -name '*.apk' | head -n 1)"
-          else
-            echo "Multiple APK assets found and no known Undertale APK name (UNDERTALE.2.0.apk or base.apk)." >&2
-            find work -maxdepth 1 -type f -name '*.apk' -printf '  %f\n' >&2
-            exit 1
-          fi
+          APK="$(ls work/*.apk | head -n 1)"
           mv "$APK" work/original.apk
           ls -lh work/original.apk
 
@@ -103,6 +93,17 @@ jobs:
                       if (a != null) project.MarkAssetForExport(a);
           }
           Mark(Data.Sprites);
+          Mark(Data.Backgrounds);
+          Mark(Data.Sounds);
+          Mark(Data.Fonts);
+          Mark(Data.Paths);
+          Mark(Data.Shaders);
+          Mark(Data.GameObjects);
+          Mark(Data.Rooms);
+          Mark(Data.Scripts);
+          Mark(Data.Code);
+          Mark(Data.Sequences);
+          Mark(Data.AnimationCurves);
           project.Export(true);
           CSX
 
