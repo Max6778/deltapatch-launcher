@@ -2,7 +2,7 @@
 """Patch the apktool-decoded Undertale APK so saves live in /sdcard/Android/data/<pkg>/files
 and bundled save files (assets/savefiles/*) are copied there on first launch.
 usage: patch_apk.py <decoded_apk_dir> <mod_dir>"""
-import os, re, sys
+import os, re, shutil, sys
 root, mod = sys.argv[1], sys.argv[2]
 manifest = os.path.join(root, 'AndroidManifest.xml')
 package_match = re.search(r'<manifest\b[^>]*\bpackage="([^"]+)"', open(manifest, encoding='utf-8').read())
