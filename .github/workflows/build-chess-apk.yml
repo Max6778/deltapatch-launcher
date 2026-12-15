@@ -49,10 +49,12 @@ jobs:
 
       - name: Build UndertaleModTool CLI
         run: |
-          curl -L -o utmt-src.zip https://github.com/UnderminersTeam/UndertaleModTool/archive/refs/heads/master.zip
-          unzip -q utmt-src.zip
-          cd UndertaleModTool-master
+          # Must be a real clone: Underanalyzer is a git submodule and is missing from the GitHub zip download
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/UnderminersTeam/UndertaleModTool.git utmt
+          test -f utmt/Underanalyzer/Underanalyzer/Underanalyzer.csproj
+          cd utmt
           dotnet publish UndertaleModCli/UndertaleModCli.csproj -c Release -r linux-x64 --self-contained false -o "$GITHUB_WORKSPACE/cli"
+          ls "$GITHUB_WORKSPACE/cli" | head -20
 
       - name: Download the APK from the release
         run: |
