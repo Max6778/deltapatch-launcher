@@ -4,15 +4,42 @@ and bundled save files (assets/savefiles/*) are copied there on first launch.
 usage: patch_apk.py <decoded_apk_dir> <mod_dir>"""
 import os, re, shutil, sys
 root, mod = sys.argv[1], sys.argv[2]
-sm = os.path.join(root, 'smali/com/jockeholm/undertale')
-p = os.path.join(sm, 'DemoRenderer.smali')
-s = open(p, encoding='utf-8').read()
+# --- locate the renderer class (works for any smali folder / package name) ---
 pat = re.compile(r'invoke-virtual(/range)? (\{[^}]*\}), Landroid/content/Context;->getFilesDir\(\)Ljava/io/File;')
-s, n = pat.subn(lambda m: 'invoke-static%s %s, Lcom/jockeholm/undertale/SaveDir;->get(Landroid/content/Context;)Ljava/io/File;' % (m.group(1) or '', m.group(2)), s)
-if n != 2:
-    sys.exit('Expected 2 getFilesDir call sites in DemoRenderer.smali, found %d' % n)
-open(p, 'w', encoding='utf-8').write(s)
-shutil.copy(os.path.join(mod, 'smali/SaveDir.smali'), os.path.join(sm, 'SaveDir.smali'))
+cands = []
+for dp, dn, fn in os.walk(root):
+    rel = os.path.relpath(dp, root)
+    if not rel.split(os.sep)[0].startswith('smali'):
+        continue
+    for f in fn:
+        if not f.endswith('.smali'):
+            continue
+        fp = os.path.join(dp, f)
+        try:
+            t = open(fp, encoding='utf-8', errors='replace').read()
+        except OSError:
+            continue
+        if 'saveFilesDir' in t and 'getFilesDir()Ljava/io/File;' in t:
+            cands.append((fp, t))
+if not cands:
+    print('Top-level folders:', sorted(os.listdir(root)))
+    for d in sorted(os.listdir(root)):
+        if d.startswith('smali'):
+            print(d, '->', sorted(os.listdir(os.path.join(root, d)))[:20])
+    sys.exit('Could not find the renderer smali (a file with m_saveFilesDir + getFilesDir). Is this the right APK?')
+# prefer a file called DemoRenderer
+cands.sort(key=lambda c: (0 if os.path.basename(c[0]) == 'DemoRenderer.smali' else 1, c[0]))
+fp, t = cands[0]
+smali_dir = os.path.dirname(fp)
+smali_root = os.path.join(root, os.path.relpath(fp, root).split(os.sep)[0])
+pkg = os.path.relpath(smali_dir, smali_root).replace(os.sep, '/')
+print('renderer:', os.path.relpath(fp, root), '| package path:', pkg)
+t2, n = pat.subn(lambda m: 'invoke-static%s %s, L%s/SaveDir;->get(Landroid/content/Context;)Ljava/io/File;' % (m.group(1) or '', m.group(2), pkg), t)
+if n < 1:
+    sys.exit('No getFilesDir() call sites matched in ' + fp)
+open(fp, 'w', encoding='utf-8').write(t2)
+helper = open(os.path.join(mod, 'smali/SaveDir.smali'), encoding='utf-8').read().replace('com/jockeholm/undertale', pkg)
+open(os.path.join(smali_dir, 'SaveDir.smali'), 'w', encoding='utf-8').write(helper)
 src = os.path.join(mod, 'savefiles')
 dst = os.path.join(root, 'assets/savefiles')
 # On Android this game does NOT use loose files (file0, undertale.ini...). It keeps them all inside ONE
@@ -41,4 +68,4 @@ if names:
             fh.write(json.dumps(data, ensure_ascii=False).encode('utf-8') + b'\x00')
         count = len(data)
         print('packed into undertale.sav:', ', '.join(sorted(data)))
-print('patched %d call sites, added SaveDir.smali, save entries bundled: %d' % (n, count))
+print('patched %d call site(s), added SaveDir.smali, save entries bundled: %d' % (n, count))
