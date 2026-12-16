@@ -7,6 +7,10 @@ on:
         description: "Release tag that holds the original Undertale APK"
         required: false
         default: "base"
+      apk_asset:
+        description: "Name (glob) of the Undertale APK attached to that release, e.g. UNDERTALE*.apk"
+        required: false
+        default: "UNDERTALE*.apk"
       apktool_version:
         description: "Apktool version to download"
         required: false
@@ -30,6 +34,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.release_tag }}
+      APK_ASSET: ${{ inputs.apk_asset }}
       APKTOOL_VERSION: ${{ inputs.apktool_version }}
 
     steps:
@@ -59,10 +64,16 @@ jobs:
       - name: Download the APK from the release
         run: |
           mkdir -p work
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir work --clobber
-          ls -l work
-          APK="$(ls work/*.apk | head -n 1)"
-          mv "$APK" work/original.apk
+          echo "Assets attached to release $RELEASE_TAG:"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)  \(.size) bytes"'
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$APK_ASSET" --dir work --clobber
+          COUNT=$(ls work/*.apk 2>/dev/null | wc -l)
+          if [ "$COUNT" -ne 1 ]; then
+            echo "ERROR: expected exactly 1 APK matching '$APK_ASSET', got $COUNT. Set the apk_asset input to the exact Undertale APK name."
+            ls -l work
+            exit 1
+          fi
+          mv work/*.apk work/original.apk
           ls -lh work/original.apk
 
       - name: Download Apktool and decode the APK
@@ -71,6 +82,16 @@ jobs:
           java -jar apktool.jar d -f -o work/apk work/original.apk
           test -f work/apk/assets/game.droid
           ls -lh work/apk/assets/game.droid
+          PKG=$(grep -o 'package="[^"]*"' work/apk/AndroidManifest.xml | head -n 1)
+          echo "APK package: $PKG"
+          if [ "$PKG" != 'package="com.jockeholm.undertale"' ]; then
+            echo "ERROR: this is not the Undertale APK. Set the apk_asset input to the Undertale APK's file name."
+            exit 1
+          fi
+          if [ -e work/apk/assets/chapter5.wad ] || [ -d work/apk/assets/pc ]; then
+            echo "ERROR: this APK contains Deltarune chapter files."
+            exit 1
+          fi
 
       - name: Write export script (only the sprites this mod changes)
         run: |
