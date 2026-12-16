@@ -123,6 +123,15 @@ jobs:
           "$GITHUB_WORKSPACE/cli/UndertaleModCli" load rebuilt/stage1.droid \
             -s mod/ApplyChessMod.csx -o rebuilt/game_chess.droid -f -v
           ls -lh rebuilt
+          ORIG=$(stat -c %s work/apk/assets/game.droid)
+          NEW=$(stat -c %s rebuilt/game_chess.droid)
+          echo "game.droid: original $ORIG bytes, modded $NEW bytes"
+          STAGE1=$(stat -c %s rebuilt/stage1.droid)
+          echo "stage1.droid (after project build): $STAGE1 bytes"
+          if [ "$NEW" -gt $((ORIG * 2)) ]; then
+            echo "ERROR: game.droid more than doubled in size - stopping instead of building a huge APK"
+            exit 1
+          fi
 
       - name: Patch the app (save folder, save files) and swap in game.droid
         run: |
@@ -141,6 +150,13 @@ jobs:
             --out chess-omega-flowey.apk work/aligned.apk
           "$BT/apksigner" verify chess-omega-flowey.apk
           ls -lh chess-omega-flowey.apk
+
+      - name: Show sizes
+        if: always()
+        run: |
+          ls -lh work/original.apk work/unsigned.apk work/aligned.apk chess-omega-flowey.apk rebuilt/*.droid 2>/dev/null || true
+          du -sh work/apk work/apk/assets work/apk/lib 2>/dev/null || true
+          du -ah work/apk 2>/dev/null | sort -rh | head -8 || true
 
       - name: Upload result
         if: always()
