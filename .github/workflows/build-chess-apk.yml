@@ -72,46 +72,42 @@ jobs:
           test -f work/apk/assets/game.droid
           ls -lh work/apk/assets/game.droid
 
-      - name: Write export script
+      - name: Write export script (only the sprites this mod changes)
         run: |
-          cat > ExportFullProject.csx <<'CSX'
+          cat > ExportModSprites.csx <<'CSX'
+          // Exports ONLY the sprites listed in sprite_names.txt. Re-importing everything (fonts, sounds...)
+          // can fail (e.g. "Cannot fit texture item ... fnt_ja_mainbig.png") and is not needed.
           using System;
           using System.IO;
+          using System.Linq;
           using System.Collections.Generic;
           using UndertaleModLib.Models;
           using UndertaleModLib.Project;
 
           string outDir = Environment.GetEnvironmentVariable("PROJECT_OUT");
-          if (string.IsNullOrEmpty(outDir)) throw new Exception("PROJECT_OUT not set");
+          string listPath = Environment.GetEnvironmentVariable("SPRITE_LIST");
+          if (string.IsNullOrEmpty(outDir) || string.IsNullOrEmpty(listPath)) throw new Exception("PROJECT_OUT / SPRITE_LIST not set");
           Directory.CreateDirectory(outDir);
+          HashSet<string> wanted = new(File.ReadAllLines(listPath).Select(l => l.Trim()).Where(l => l.Length > 0));
           ProjectContext project = new(Data, FilePath, FilePath, Path.Combine(outDir, "project.json"), "ChessMod");
-
-          void Mark<T>(IEnumerable<T> list) where T : IProjectAsset
+          int n = 0;
+          foreach (UndertaleSprite spr in Data.Sprites)
           {
-              if (list != null)
-                  foreach (T a in list)
-                      if (a != null) project.MarkAssetForExport(a);
+              if (spr != null && wanted.Contains(spr.Name.Content) && project.MarkAssetForExport(spr)) n++;
           }
-          Mark(Data.Sprites);
-          Mark(Data.Backgrounds);
-          Mark(Data.Sounds);
-          Mark(Data.Fonts);
-          Mark(Data.Paths);
-          Mark(Data.Shaders);
-          Mark(Data.GameObjects);
-          Mark(Data.Rooms);
-          Mark(Data.Scripts);
-          Mark(Data.Code);
-          Mark(Data.Sequences);
-          Mark(Data.AnimationCurves);
+          Console.WriteLine($"Marked {n} of {wanted.Count} sprites for export");
+          if (n != wanted.Count) Console.WriteLine("WARNING: some listed sprites were not found in game.droid");
           project.Export(true);
           CSX
 
-      - name: Export project from the original game.droid
+      - name: Export the mod's sprites from the original game.droid
         run: |
           mkdir -p package/project
+          ls mod/package/project/sprites > sprite_names.txt
+          wc -l sprite_names.txt
           export PROJECT_OUT="$GITHUB_WORKSPACE/package/project"
-          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load work/apk/assets/game.droid -s ExportFullProject.csx -v
+          export SPRITE_LIST="$GITHUB_WORKSPACE/sprite_names.txt"
+          "$GITHUB_WORKSPACE/cli/UndertaleModCli" load work/apk/assets/game.droid -s ExportModSprites.csx -v
           test -f package/project/project.json
 
       - name: Apply the sprite patch
