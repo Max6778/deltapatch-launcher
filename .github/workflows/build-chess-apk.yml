@@ -8,9 +8,9 @@ on:
         required: false
         default: "base"
       apk_asset:
-        description: "Name (glob) of the Undertale APK attached to that release, e.g. UNDERTALE*.apk"
+        description: "Optional exact file name of the Undertale APK in that release (leave empty to auto-detect)"
         required: false
-        default: "UNDERTALE*.apk"
+        default: ""
       apktool_version:
         description: "Apktool version to download"
         required: false
@@ -66,14 +66,19 @@ jobs:
           mkdir -p work
           echo "Assets attached to release $RELEASE_TAG:"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)  \(.size) bytes"'
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$APK_ASSET" --dir work --clobber
-          COUNT=$(ls work/*.apk 2>/dev/null | wc -l)
-          if [ "$COUNT" -ne 1 ]; then
-            echo "ERROR: expected exactly 1 APK matching '$APK_ASSET', got $COUNT. Set the apk_asset input to the exact Undertale APK name."
-            ls -l work
+          if [ -n "$APK_ASSET" ]; then
+            WANT="${APK_ASSET// /.}"   # GitHub turns spaces in file names into dots
+            NAME="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$WANT\") | .name")"
+          else
+            NAME="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(test("undertale"; "i")) | select(endswith(".apk"))] | first // empty')"
+          fi
+          if [ -z "$NAME" ]; then
+            echo "ERROR: no Undertale APK found in release $RELEASE_TAG (looked for: ${APK_ASSET:-any .apk with 'undertale' in its name}). Compare with the list above."
             exit 1
           fi
-          mv work/*.apk work/original.apk
+          echo "Using asset: $NAME"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$NAME" --dir work --clobber
+          mv "work/$NAME" work/original.apk
           ls -lh work/original.apk
 
       - name: Download Apktool and decode the APK
